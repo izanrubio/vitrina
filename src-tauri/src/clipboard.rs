@@ -101,6 +101,7 @@ pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
         image,
         pinned: false,
         at,
+        pasted_in: Vec::new(),
     })
 }
 
@@ -122,13 +123,10 @@ pub fn write(item: &Item) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn foreground_window() -> isize {
-    unsafe { GetForegroundWindow().0 as isize }
-}
-
 /// Gives focus back to `window` and presses Ctrl+V there. If Windows refuses
-/// the switch nothing is typed; the content is still on the clipboard.
-pub fn paste_into(window: isize) {
+/// the switch nothing is typed and this returns false; the content is still on
+/// the clipboard.
+pub fn paste_into(window: isize) -> bool {
     let window = HWND(window as *mut _);
     unsafe {
         let _ = SetForegroundWindow(window);
@@ -147,10 +145,11 @@ pub fn paste_into(window: isize) {
                 ]
                 .map(key);
                 SendInput(&inputs, size_of::<INPUT>() as i32);
-                return;
+                return true;
             }
         }
     }
+    false
 }
 
 fn key((key, flags): (VIRTUAL_KEY, KEYBD_EVENT_FLAGS)) -> INPUT {

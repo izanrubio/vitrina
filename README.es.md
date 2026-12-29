@@ -11,6 +11,7 @@ Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kb
 
 ## Qué hace
 
+- **Se adapta a donde vas a pegar.** En el editor te sugiere código; en el navegador, enlaces; y aprende de lo que pegas en cada app. Lo último que copiaste siempre va primero.
 - **Lo ves antes de pegarlo.** Vista previa de imágenes, colores, código, enlaces y texto.
 - **Lo encuentras rápido.** Busca mientras escribes, sin importar los acentos, o filtra por tipo.
 - **Guarda lo importante.** Lo que fijas tiene su propio filtro y nunca se borra solo.

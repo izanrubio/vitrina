@@ -5,6 +5,8 @@ export interface Item {
   pinned: boolean;
   /** When it was last copied, in ms since the epoch. */
   at: number;
+  /** Ids of the apps it was pasted into. */
+  pasted_in: string[];
 }
 
 export const KINDS = ["text", "link", "code", "color", "image"] as const;

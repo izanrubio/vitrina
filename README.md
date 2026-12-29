@@ -11,6 +11,7 @@ Press <kbd>Alt</kbd>+<kbd>V</kbd>, find what you copied, press <kbd>Enter</kbd>:
 
 ## Features
 
+- **Fits where you are pasting.** Opened from your editor, it suggests code; from a browser, links; and it learns from what you paste in each app. Your latest copy always stays first.
 - **See before you paste.** Full previews of images, colors, code, links and text.
 - **Find it quickly.** Search as you type, ignoring accents, or filter by kind.
 - **Keep what matters.** Pinned items have their own filter and are never dropped.

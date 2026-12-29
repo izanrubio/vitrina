@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Item } from "./items";
 
@@ -23,14 +24,16 @@ let items: Item[] = texts.map(([text, pinned = false], i) => ({
   text,
   image: null,
   pinned,
-  at: Date.now() - i * i * 9 * 60_000
+  at: Date.now() - i * i * 9 * 60_000,
+  pasted_in: []
 }));
 items.splice(2, 0, {
   id: "img",
   text: null,
   image: { width: 960, height: 540, path: `data:image/svg+xml,${encodeURIComponent(svg)}` },
   pinned: false,
-  at: Date.now() - 12 * 60_000
+  at: Date.now() - 12 * 60_000,
+  pasted_in: []
 });
 
 export function installDemo() {
@@ -47,6 +50,7 @@ export function installDemo() {
   );
   window.__TAURI_INTERNALS__.convertFileSrc = (path: string) => path;
   document.documentElement.classList.add("demo");
+  setTimeout(() => emit("opened", { id: "code", name: "Visual Studio Code", habits: {} }), 300);
 }
 
 declare global {

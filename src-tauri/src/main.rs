@@ -2,15 +2,17 @@
 
 mod clipboard;
 mod store;
+mod target;
 
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
         Mutex, MutexGuard,
     },
     time::Duration,
 };
-use store::{Item, Store};
+use store::{Habit, Item, Store};
+use target::{App, Target};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -23,13 +25,27 @@ use windows::Win32::Globalization::GetUserDefaultUILanguage;
 struct Vitrina {
     store: Mutex<Store>,
     paused: AtomicBool,
-    /// The window to paste into: whichever had focus before ours.
-    target: AtomicIsize,
+    /// Where to paste: whichever window had focus before ours.
+    target: Mutex<Target>,
+}
+
+/// Sent to the interface each time it opens, when the target app is known.
+#[derive(Clone, serde::Serialize)]
+struct Opened {
+    #[serde(flatten)]
+    app: App,
+    habits: Habit,
 }
 
 impl Vitrina {
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn target(&self) -> MutexGuard<'_, Target> {
+        self.target
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -52,11 +68,19 @@ fn copy(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), St
 }
 
 #[tauri::command(async)]
-fn paste(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), String> {
+fn paste(state: State<Vitrina>, window: WebviewWindow, id: &str, kind: &str) -> Result<(), String> {
     state.write(id)?;
     // Focus moves first: Windows only lets the focused app hand it over.
-    clipboard::paste_into(state.target.load(Relaxed));
-    window.hide().map_err(|e| e.to_string())
+    let target = state.target().clone();
+    let pasted = clipboard::paste_into(target.window);
+    window.hide().map_err(|e| e.to_string())?;
+    if let (true, Some(app)) = (pasted, target.app) {
+        state
+            .store()
+            .pasted(id, kind, &app.id)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -82,9 +106,13 @@ fn toggle(app: &AppHandle) {
         let _ = window.hide();
         return;
     }
-    app.state::<Vitrina>()
-        .target
-        .store(clipboard::foreground_window(), Relaxed);
+    let state = app.state::<Vitrina>();
+    let target = target::current();
+    let opened = target.app.clone().map(|app| Opened {
+        habits: state.store().habit(&app.id),
+        app,
+    });
+    *state.target() = target;
     // Open on the monitor being used, not always on the main one.
     if let Ok(Some(monitor)) = app
         .cursor_position()
@@ -95,7 +123,7 @@ fn toggle(app: &AppHandle) {
     let _ = window.center();
     let _ = window.show();
     let _ = window.set_focus();
-    let _ = window.emit("opened", ());
+    let _ = window.emit("opened", opened);
 }
 
 /// Watches for copies and adds them to the history.
@@ -225,7 +253,7 @@ fn main() {
             app.manage(Vitrina {
                 store: Mutex::new(Store::open(app.path().app_local_data_dir()?)?),
                 paused: AtomicBool::new(false),
-                target: AtomicIsize::new(0),
+                target: Mutex::default(),
             });
             build_tray(app.handle())?;
             // Another app may own the shortcut; the tray icon still opens Vitrina.

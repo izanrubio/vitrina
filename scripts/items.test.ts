@@ -6,7 +6,8 @@ const item = (id: string, text: string | null, pinned = false): Item => ({
   text,
   image: text === null ? { width: 1, height: 1, path: "" } : null,
   pinned,
-  at: 0
+  at: 0,
+  pasted_in: []
 });
 
 test("content is sorted into kinds", () => {

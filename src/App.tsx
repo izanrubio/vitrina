@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Code2, Copy, Image, Link2, Palette, Pin, PinOff, Search, Trash2, Type } from "lucide-react";
 import { ago, t } from "./i18n";
 import { filterItems, KINDS, kindOf, type Filter, type Item, type Kind } from "./items";
+import { suggest, type Target } from "./suggest";
 
 const FILTERS: (Filter | null)[] = [null, "pinned", ...KINDS];
 const ICONS = { text: Type, link: Link2, code: Code2, color: Palette, image: Image };
@@ -36,6 +37,7 @@ export function App() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter | null>(null);
   const [selected, setSelected] = useState(0);
+  const [target, setTarget] = useState<Target | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -46,7 +48,8 @@ export function App() {
   useEffect(() => {
     refresh();
     const changed = listen("changed", refresh);
-    const opened = listen("opened", () => {
+    const opened = listen<Target | null>("opened", (event) => {
+      setTarget(event.payload);
       setQuery("");
       setFilter(null);
       setSelected(0);
@@ -58,7 +61,11 @@ export function App() {
     };
   }, [refresh]);
 
-  const results = useMemo(() => filterItems(items, query, filter), [items, query, filter]);
+  // Searching or filtering already says what is wanted, so no guessing then.
+  const [results, suggested] = useMemo(
+    () => (query || filter ? [filterItems(items, query, filter), 0] : suggest(items, target)),
+    [items, query, filter, target]
+  );
   const index = Math.min(selected, Math.max(0, results.length - 1));
   const current = results[index];
 
@@ -67,7 +74,7 @@ export function App() {
   }, [index, results]);
 
   const run = (command: string, item?: Item) => {
-    if (item) invoke(command, { id: item.id }).then(refresh).catch(console.error);
+    if (item) invoke(command, { id: item.id, kind: kindOf(item) }).then(refresh).catch(console.error);
   };
 
   const cycleFilter = (step: number) => {
@@ -131,8 +138,10 @@ export function App() {
             {results.map((item, i) => {
               const itemKind = kindOf(item);
               return (
+                <Fragment key={item.id}>
+                {suggested > 0 && i === 1 && <h2>{t.forApp(target!.name)}</h2>}
+                {suggested > 0 && i === suggested + 1 && <h2>{t.recent}</h2>}
                 <div
-                  key={item.id}
                   className="row"
                   role="option"
                   aria-selected={i === index}
@@ -154,6 +163,7 @@ export function App() {
                   {item.pinned && <Pin className="pinned" size={13} />}
                   {i < 9 && <kbd>{i + 1}</kbd>}
                 </div>
+                </Fragment>
               );
             })}
           </div>

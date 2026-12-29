@@ -15,6 +15,8 @@ const en = {
   unpin: "Unpin",
   remove: "Delete",
   removeKey: "Ctrl+Del",
+  forApp: (app: string) => `For ${app}`,
+  recent: "Recent",
   characters: "characters"
 };
 
@@ -35,6 +37,8 @@ const es: typeof en = {
   unpin: "Desfijar",
   remove: "Eliminar",
   removeKey: "Ctrl+Supr",
+  forApp: (app: string) => `Para ${app}`,
+  recent: "Recientes",
   characters: "caracteres"
 };
 

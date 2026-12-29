@@ -1,10 +1,16 @@
 //! The history itself: what is kept, in which order, and where on disk.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf};
+use std::{collections::HashMap, fs, io, path::PathBuf};
 
 /// Unpinned items kept before the oldest ones are dropped.
 const MAX_UNPINNED: usize = 500;
+
+/// Pastes remembered per app. Past this, old habits fade so new ones can win.
+const MAX_HABIT: u32 = 50;
+
+/// How many times each kind of content was pasted into an app.
+pub type Habit = HashMap<String, u32>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImageInfo {
@@ -21,11 +27,15 @@ pub struct Item {
     pub image: Option<ImageInfo>,
     pub pinned: bool,
     pub at: u64,
+    /// Apps it was pasted into.
+    #[serde(default)]
+    pub pasted_in: Vec<String>,
 }
 
 pub struct Store {
     dir: PathBuf,
     items: Vec<Item>,
+    habits: HashMap<String, Habit>,
 }
 
 /// FNV-1a: unlike std's hasher, the same in every version, as ids are saved.
@@ -53,7 +63,12 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
-        Ok(Self { dir, items })
+        // Only a convenience: if it is missing or damaged, start learning again.
+        let habits = fs::read(dir.join("habits.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Ok(Self { dir, items, habits })
     }
 
     pub fn items(&self) -> &[Item] {
@@ -68,10 +83,13 @@ impl Store {
         self.dir.join("images").join(format!("{id}.png"))
     }
 
-    /// Puts an item on top. One already in the history moves up and stays pinned.
+    /// Puts an item on top. One already in the history moves up, keeping its
+    /// pin and where it was pasted.
     pub fn add(&mut self, mut item: Item) -> io::Result<()> {
         if let Some(index) = self.items.iter().position(|old| old.id == item.id) {
-            item.pinned |= self.items.remove(index).pinned;
+            let old = self.items.remove(index);
+            item.pinned |= old.pinned;
+            item.pasted_in = old.pasted_in;
         }
         self.items.insert(0, item);
         let mut unpinned = 0;
@@ -92,8 +110,31 @@ impl Store {
         self.retain(|item| item.id != id)
     }
 
-    /// Forgets everything that isn't pinned.
+    pub fn habit(&self, app: &str) -> Habit {
+        self.habits.get(app).cloned().unwrap_or_default()
+    }
+
+    /// Learns that this item, of this kind, was wanted in this app.
+    pub fn pasted(&mut self, id: &str, kind: &str, app: &str) -> io::Result<()> {
+        let habit = self.habits.entry(app.into()).or_default();
+        *habit.entry(kind.into()).or_default() += 1;
+        if habit.values().sum::<u32>() > MAX_HABIT {
+            habit.values_mut().for_each(|count| *count /= 2);
+        }
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            if !item.pasted_in.iter().any(|known| known == app) {
+                item.pasted_in.push(app.into());
+            }
+        }
+        self.save()
+    }
+
+    /// Forgets everything that isn't pinned, and all it learned about apps.
     pub fn clear(&mut self) -> io::Result<()> {
+        self.habits.clear();
+        for item in &mut self.items {
+            item.pasted_in.clear();
+        }
         self.retain(|item| item.pinned)
     }
 
@@ -108,9 +149,14 @@ impl Store {
 
     /// Written aside and swapped in, so a crash can't leave half a file.
     fn save(&self) -> io::Result<()> {
-        let temp = self.dir.join("history.json.tmp");
-        fs::write(&temp, serde_json::to_vec(&self.items)?)?;
-        fs::rename(temp, self.dir.join("history.json"))
+        self.replace("history.json", serde_json::to_vec(&self.items)?)?;
+        self.replace("habits.json", serde_json::to_vec(&self.habits)?)
+    }
+
+    fn replace(&self, name: &str, bytes: Vec<u8>) -> io::Result<()> {
+        let temp = self.dir.join(format!("{name}.tmp"));
+        fs::write(&temp, bytes)?;
+        fs::rename(temp, self.dir.join(name))
     }
 }
 
@@ -131,6 +177,7 @@ mod tests {
             image: None,
             pinned: false,
             at: 0,
+            pasted_in: Vec::new(),
         }
     }
 
@@ -188,6 +235,31 @@ mod tests {
         assert_eq!(reopened.items(), store.items());
         reopened.clear().unwrap();
         assert!(reopened.items().is_empty() && !path.exists());
+    }
+
+    #[test]
+    fn pastes_are_learned_kept_and_forgotten_on_clear() {
+        let mut store = store("habits");
+        let id = content_id(b"a");
+        store.add(text("a")).unwrap();
+        store.toggle_pin(&id).unwrap();
+        store.pasted(&id, "text", "code").unwrap();
+        store.pasted(&id, "text", "code").unwrap();
+        store.add(text("a")).unwrap();
+        let mut store = Store::open(store.dir.clone()).unwrap();
+        assert_eq!(store.habit("code")["text"], 2);
+        assert_eq!(store.get(&id).unwrap().pasted_in, ["code"]);
+        store.clear().unwrap();
+        assert!(store.habit("code").is_empty());
+        assert!(store.get(&id).unwrap().pasted_in.is_empty());
+    }
+
+    #[test]
+    fn a_history_from_the_first_version_still_opens() {
+        let store = store("upgrade");
+        let old = br#"[{"id":"1","text":"a","image":null,"pinned":true,"at":5}]"#;
+        fs::write(store.dir.join("history.json"), old).unwrap();
+        assert_eq!(texts(&Store::open(store.dir.clone()).unwrap()), ["a"]);
     }
 
     #[test]
