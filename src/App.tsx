@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Code2, Copy, Image, Link2, Palette, Pin, PinOff, Search, Trash2, Type } from "lucide-react";
+import { ago, t } from "./i18n";
+import { filterItems, KINDS, kindOf, type Filter, type Item, type Kind } from "./items";
+
+const FILTERS: (Filter | null)[] = [null, "pinned", ...KINDS];
+const ICONS = { text: Type, link: Link2, code: Code2, color: Palette, image: Image };
+
+function Thumb({ item, kind }: { item: Item; kind: Kind }) {
+  const Icon = ICONS[kind];
+  if (item.image)
+    return <img className="thumb" src={convertFileSrc(item.image.path)} alt="" loading="lazy" />;
+  if (kind === "color") return <span className="thumb" style={{ background: item.text!.trim() }} />;
+  return (
+    <span className="thumb">
+      <Icon size={16} />
+    </span>
+  );
+}
+
+function Preview({ item, kind }: { item: Item; kind: Kind }) {
+  if (item.image) return <img className="preview-image" src={convertFileSrc(item.image.path)} alt="" />;
+  if (kind === "color")
+    return (
+      <div className="preview-color" style={{ background: item.text!.trim() }}>
+        <span>{item.text!.trim()}</span>
+      </div>
+    );
+  return <pre className={`preview-text ${kind}`}>{item.text}</pre>;
+}
+
+export function App() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [selected, setSelected] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+
+  const refresh = useCallback(() => {
+    invoke<Item[]>("list").then(setItems).catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const changed = listen("changed", refresh);
+    const opened = listen("opened", () => {
+      setQuery("");
+      setFilter(null);
+      setSelected(0);
+      input.current?.focus();
+    });
+    return () => {
+      void changed.then((off) => off());
+      void opened.then((off) => off());
+    };
+  }, [refresh]);
+
+  const results = useMemo(() => filterItems(items, query, filter), [items, query, filter]);
+  const index = Math.min(selected, Math.max(0, results.length - 1));
+  const current = results[index];
+
+  useEffect(() => {
+    list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [index, results]);
+
+  const run = (command: string, item?: Item) => {
+    if (item) invoke(command, { id: item.id }).then(refresh).catch(console.error);
+  };
+
+  const cycleFilter = (step: number) => {
+    setFilter(FILTERS[(FILTERS.indexOf(filter) + step + FILTERS.length) % FILTERS.length]);
+    setSelected(0);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const quick = e.ctrlKey && /^[1-9]$/.test(e.key) ? results[Number(e.key) - 1] : undefined;
+    if (e.key === "ArrowDown") setSelected(Math.min(index + 1, results.length - 1));
+    else if (e.key === "ArrowUp") setSelected(Math.max(index - 1, 0));
+    else if (e.key === "Tab") cycleFilter(e.shiftKey ? -1 : 1);
+    else if (e.key === "Enter") run("paste", current);
+    else if (e.key === "Escape") void invoke("hide");
+    else if (e.ctrlKey && e.key === "p") run("toggle_pin", current);
+    else if (e.ctrlKey && e.key === "Delete") run("remove", current);
+    else if (quick) run("paste", quick);
+    else return;
+    e.preventDefault();
+  };
+
+  const currentKind = current && kindOf(current);
+
+  return (
+    <main onKeyDown={onKeyDown}>
+      <header>
+        <Search size={18} />
+        <input
+          ref={input}
+          autoFocus
+          value={query}
+          placeholder={t.search}
+          aria-label={t.search}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSelected(0);
+          }}
+        />
+      </header>
+
+      <nav>
+        {FILTERS.map((k) => (
+          <button
+            key={k ?? "all"}
+            tabIndex={-1}
+            aria-pressed={filter === k}
+            onClick={() => {
+              setFilter(k);
+              setSelected(0);
+              input.current?.focus();
+            }}
+          >
+            {t[k ?? "all"]}
+          </button>
+        ))}
+      </nav>
+
+      {current && currentKind ? (
+        <div className="body">
+          <div className="list" role="listbox" ref={list}>
+            {results.map((item, i) => {
+              const itemKind = kindOf(item);
+              return (
+                <div
+                  key={item.id}
+                  className="row"
+                  role="option"
+                  aria-selected={i === index}
+                  onClick={() => {
+                    setSelected(i);
+                    input.current?.focus();
+                  }}
+                  onDoubleClick={() => run("paste", item)}
+                >
+                  <Thumb item={item} kind={itemKind} />
+                  <span className="row-text">
+                    <b className={itemKind}>
+                      {item.image
+                        ? `${item.image.width} × ${item.image.height}`
+                        : item.text!.trim().slice(0, 120)}
+                    </b>
+                    <small>{ago(item.at)}</small>
+                  </span>
+                  {item.pinned && <Pin className="pinned" size={13} />}
+                  {i < 9 && <kbd>{i + 1}</kbd>}
+                </div>
+              );
+            })}
+          </div>
+
+          <section>
+            <div className="preview" key={current.id}>
+              <Preview item={current} kind={currentKind} />
+            </div>
+            <div className="actions">
+              <small>
+                {current.image
+                  ? `${current.image.width} × ${current.image.height}`
+                  : `${current.text!.length} ${t.characters}`}
+              </small>
+              <button title={t.copy} aria-label={t.copy} onClick={() => run("copy", current)}>
+                <Copy size={15} />
+              </button>
+              <button
+                title={`${current.pinned ? t.unpin : t.pin} (Ctrl+P)`}
+                aria-label={current.pinned ? t.unpin : t.pin}
+                onClick={() => run("toggle_pin", current)}
+              >
+                {current.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+              </button>
+              <button
+                title={`${t.remove} (${t.removeKey})`}
+                aria-label={t.remove}
+                onClick={() => run("remove", current)}
+              >
+                <Trash2 size={15} />
+              </button>
+              <button className="primary" onClick={() => run("paste", current)}>
+                {t.paste} <kbd>↵</kbd>
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : (
+        <p className="empty">{items.length ? t.noResults : t.empty}</p>
+      )}
+    </main>
+  );
+}

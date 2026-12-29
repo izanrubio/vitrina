@@ -1,0 +1,55 @@
+<div align="center">
+  <img src="docs/icon.svg" width="96" alt="">
+  <h1>Vitrina</h1>
+  <p><b>Todo lo que copias, a la vista.</b><br>Un historial del portapapeles rápido y bonito para Windows.</p>
+  <p><a href="README.md">English</a></p>
+</div>
+
+Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kbd>: se pega donde estabas escribiendo.
+
+![Vitrina](docs/screenshot.jpg)
+
+## Qué hace
+
+- **Lo ves antes de pegarlo.** Vista previa de imágenes, colores, código, enlaces y texto.
+- **Lo encuentras rápido.** Busca mientras escribes, sin importar los acentos, o filtra por tipo.
+- **Guarda lo importante.** Lo que fijas tiene su propio filtro y nunca se borra solo.
+- **Es privado.** Sin cuenta, sin conexión y sin telemetría. No guarda lo que las apps marcan como confidencial, como hacen la mayoría de gestores de contraseñas.
+- **En español e inglés**, claro y oscuro, según tu Windows.
+
+## Atajos
+
+| Teclas | Acción |
+| --- | --- |
+| <kbd>Alt</kbd>+<kbd>V</kbd> | Abrir o cerrar |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Moverse por el historial |
+| <kbd>Intro</kbd> | Pegar el elemento seleccionado |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Pegar uno de los nueve primeros |
+| <kbd>Tab</kbd> | Siguiente filtro |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Fijar o desfijar |
+| <kbd>Ctrl</kbd>+<kbd>Supr</kbd> | Eliminar |
+| <kbd>Esc</kbd> | Cerrar |
+
+Con clic derecho en el icono de la bandeja puedes pausar la captura, iniciar Vitrina con Windows o vaciar el historial.
+
+## Conviene saber
+
+- Se guardan los últimos 500 elementos, más todos los fijados, en `%LOCALAPPDATA%\io.github.izanrubio.vitrina`. **No están cifrados.**
+- El texto se pega sin formato. Los archivos copiados y los textos de más de 1 MB todavía no se guardan.
+- Windows no deja que Vitrina escriba en apps abiertas como administrador. El elemento queda copiado: pulsa <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+
+## Compilarlo
+
+Necesitas [Bun](https://bun.sh), [Rust](https://rustup.rs) y las herramientas de C++ de Visual Studio.
+
+```sh
+bun install
+bun run tauri dev     # ejecutarlo
+bun run tauri build   # crear el instalador
+```
+
+`bun run dev` abre la interfaz en el navegador con datos de ejemplo. Tests: `bun run test`, y `cargo test` dentro de `src-tauri`.
+
+## Licencia
+
+[MIT](LICENSE)

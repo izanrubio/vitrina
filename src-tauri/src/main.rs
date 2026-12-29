@@ -1,0 +1,251 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod clipboard;
+mod store;
+
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed},
+        Mutex, MutexGuard,
+    },
+    time::Duration,
+};
+use store::{Item, Store};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, ShortcutState};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
+
+struct Vitrina {
+    store: Mutex<Store>,
+    paused: AtomicBool,
+    /// The window to paste into: whichever had focus before ours.
+    target: AtomicIsize,
+}
+
+impl Vitrina {
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write(&self, id: &str) -> Result<(), String> {
+        let item = self.store().get(id).cloned().ok_or("This item is gone")?;
+        clipboard::write(&item)
+    }
+}
+
+#[tauri::command]
+fn list(state: State<Vitrina>) -> Vec<Item> {
+    state.store().items().to_vec()
+}
+
+#[tauri::command(async)]
+fn copy(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), String> {
+    state.write(id)?;
+    window.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn paste(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), String> {
+    state.write(id)?;
+    // Focus moves first: Windows only lets the focused app hand it over.
+    clipboard::paste_into(state.target.load(Relaxed));
+    window.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_pin(state: State<Vitrina>, id: &str) -> Result<(), String> {
+    state.store().toggle_pin(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove(state: State<Vitrina>, id: &str) -> Result<(), String> {
+    state.store().remove(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn hide(window: WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+fn toggle(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    app.state::<Vitrina>()
+        .target
+        .store(clipboard::foreground_window(), Relaxed);
+    // Open on the monitor being used, not always on the main one.
+    if let Ok(Some(monitor)) = app
+        .cursor_position()
+        .and_then(|cursor| app.monitor_from_point(cursor.x, cursor.y))
+    {
+        let _ = window.set_position(*monitor.position());
+    }
+    let _ = window.center();
+    let _ = window.show();
+    let _ = window.set_focus();
+    let _ = window.emit("opened", ());
+}
+
+/// Watches for copies and adds them to the history.
+// ponytail: polls a counter four times a second, which costs next to nothing;
+// two copies within 250 ms keep only the last. A clipboard listener would not.
+fn watch(app: AppHandle) {
+    let mut seen = clipboard::sequence();
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let sequence = clipboard::sequence();
+        if sequence == seen {
+            continue;
+        }
+        let state = app.state::<Vitrina>();
+        if state.paused.load(Relaxed) {
+            seen = sequence;
+            continue;
+        }
+        let Ok(content) = clipboard::read() else {
+            continue;
+        };
+        // Changed while reading: this could be a password that arrived after
+        // the privacy check, so start over.
+        if clipboard::sequence() != sequence {
+            continue;
+        }
+        seen = sequence;
+        let Some(content) = content else { continue };
+        let mut store = state.store();
+        let added = clipboard::to_item(content, &store)
+            .and_then(|item| store.add(item).map_err(|e| e.to_string()));
+        drop(store);
+        match added {
+            Ok(()) => drop(app.emit("changed", ())),
+            Err(error) => eprintln!("Could not save the copied item: {error}"),
+        }
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    const SPANISH: u16 = 0x0a;
+    let spanish = unsafe { GetUserDefaultUILanguage() } & 0x3ff == SPANISH;
+    let label = |en: &'static str, es: &'static str| if spanish { es } else { en };
+
+    let open = MenuItem::with_id(app, "open", label("Open", "Abrir"), true, Some("Alt+V"))?;
+    let paused = label("Pause capture", "Pausar la captura");
+    let pause = CheckMenuItem::with_id(app, "pause", paused, true, false, None::<&str>)?;
+    let starts = app.autolaunch().is_enabled().unwrap_or(false);
+    let start = label("Start with Windows", "Iniciar con Windows");
+    let autostart = CheckMenuItem::with_id(app, "autostart", start, true, starts, None::<&str>)?;
+    let clear = label(
+        "Clear history (keeps pinned)",
+        "Vaciar historial (conserva los fijados)",
+    );
+    let clear = MenuItem::with_id(app, "clear", clear, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", label("Quit", "Salir"), true, None::<&str>)?;
+    let line = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &line, &pause, &autostart, &clear, &line, &quit],
+    )?;
+
+    let mut tray = TrayIconBuilder::new()
+        .tooltip("Vitrina")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "open" => toggle(app),
+            "pause" => {
+                let checked = pause.is_checked().unwrap_or(false);
+                app.state::<Vitrina>().paused.store(checked, Relaxed);
+            }
+            "autostart" => {
+                let launcher = app.autolaunch();
+                let wanted = autostart.is_checked().unwrap_or(false);
+                let result = if wanted {
+                    launcher.enable()
+                } else {
+                    launcher.disable()
+                };
+                if let Err(error) = result {
+                    eprintln!("Could not change autostart: {error}");
+                    let _ = autostart.set_checked(!wanted);
+                }
+            }
+            "clear" => {
+                if let Err(error) = app.state::<Vitrina>().store().clear() {
+                    eprintln!("Could not clear the history: {error}");
+                }
+                let _ = app.emit("changed", ());
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        // Opening Vitrina again shows the one already running.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| toggle(app)))
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            app.manage(Vitrina {
+                store: Mutex::new(Store::open(app.path().app_local_data_dir()?)?),
+                paused: AtomicBool::new(false),
+                target: AtomicIsize::new(0),
+            });
+            build_tray(app.handle())?;
+            // Another app may own the shortcut; the tray icon still opens Vitrina.
+            let shortcut =
+                tauri_plugin_global_shortcut::Shortcut::new(Some(Modifiers::ALT), Code::KeyV);
+            if let Err(error) = app.global_shortcut().register(shortcut) {
+                eprintln!("Alt+V is taken: {error}");
+            }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || watch(handle));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(false) = event {
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            list, copy, paste, toggle_pin, remove, hide
+        ])
+        .run(tauri::generate_context!())
+        .expect("Vitrina could not start");
+}
