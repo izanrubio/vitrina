@@ -9,14 +9,14 @@ use std::{
 use windows::{
     core::w,
     Win32::{
-        Foundation::{GlobalFree, HANDLE, HWND},
+        Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
         System::{
             DataExchange::{
-                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber,
+                CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
                 IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
                 SetClipboardData,
             },
-            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+            Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
         },
         UI::{
             Input::KeyboardAndMouse::{
@@ -44,23 +44,49 @@ pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// Password managers mark what they copy with these formats.
-// ponytail: CanIncludeInClipboardHistory could also say "yes"; its presence
-// alone counts as "no", which errs on the private side.
-fn is_private() -> bool {
-    [
+/// Password managers mark what they copy as not for clipboard histories.
+fn is_private() -> Result<bool, Error> {
+    let excluded = [
         w!("ExcludeClipboardContentFromMonitorProcessing"),
-        w!("CanIncludeInClipboardHistory"),
         w!("Clipboard Viewer Ignore"),
     ]
     .into_iter()
-    .any(|name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)).is_ok() })
+    .any(|name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)).is_ok() });
+    if excluded {
+        return Ok(true);
+    }
+    let format = unsafe { RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")) };
+    if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
+        return Ok(false);
+    }
+    unsafe { OpenClipboard(None) }.map_err(|_| Error::ClipboardOccupied)?;
+    let answer = unsafe { get(format) };
+    let _ = unsafe { CloseClipboard() };
+    Ok(!says_yes(answer.as_deref()))
+}
+
+/// This mark is a number: Windows' own screenshots say 1, password managers 0.
+/// Anything unclear counts as a no.
+fn says_yes(mark: Option<&[u8]>) -> bool {
+    matches!(mark, Some([a, b, c, d, ..]) if [a, b, c, d] != [&0; 4])
+}
+
+/// The clipboard must be open.
+unsafe fn get(format: u32) -> Option<Vec<u8>> {
+    let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
+    let source = GlobalLock(memory);
+    if source.is_null() {
+        return None;
+    }
+    let bytes = std::slice::from_raw_parts(source.cast::<u8>(), GlobalSize(memory)).to_vec();
+    let _ = GlobalUnlock(memory);
+    Some(bytes)
 }
 
 /// What was just copied, if it belongs in the history. `Err` means another app
 /// is holding the clipboard, so it is worth trying again.
 pub fn read() -> Result<Option<Content>, Error> {
-    if is_private() {
+    if is_private()? {
         return Ok(None);
     }
     let mut clipboard = Clipboard::new()?;
@@ -236,6 +262,14 @@ fn key((key, flags): (VIRTUAL_KEY, KEYBD_EVENT_FLAGS)) -> INPUT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clear_yes_lets_marked_content_in() {
+        assert!(says_yes(Some(&[1, 0, 0, 0])));
+        assert!(!says_yes(Some(&[0, 0, 0, 0])));
+        assert!(!says_yes(Some(&[1])));
+        assert!(!says_yes(None));
+    }
 
     #[test]
     fn bitmaps_are_upside_down_and_bgra() {
