@@ -1,8 +1,9 @@
+import { EyeOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "./i18n";
 import type { Item } from "./items";
-import { wouldDelete, type Prefs } from "./prefs";
+import { appChoices, wouldDelete, type App, type Prefs } from "./prefs";
 import { keyNames, shortcutFrom } from "./shortcut";
 
 function ShortcutSetting() {
@@ -117,12 +118,14 @@ const SWATCHES = ["#8f6bff", "#2fa4ff", "#22dba0", "#ffb02e", "#ff6a3d", "#ff5fa
 export function Settings(props: { items: Item[]; prefs: Prefs; onChange: (prefs: Prefs) => void }) {
   const { items, prefs } = props;
   const [autostart, setAutostart] = useState(false);
+  const [openApps, setOpenApps] = useState<App[]>([]);
   const [failed, setFailed] = useState(false);
   /** Limits waiting for a yes, because they delete something. */
   const [pending, setPending] = useState<Partial<Prefs> | null>(null);
 
   useEffect(() => {
     invoke<boolean>("autostart").then(setAutostart).catch(console.error);
+    invoke<App[]>("open_apps").then(setOpenApps).catch(console.error);
   }, []);
 
   const save = (change: Partial<Prefs>) => {
@@ -135,6 +138,14 @@ export function Settings(props: { items: Item[]; prefs: Prefs; onChange: (prefs:
   };
   const limit = (change: Partial<Prefs>) =>
     wouldDelete(items, { ...prefs, ...change }, Date.now()) ? setPending(change) : save(change);
+
+  const isExcluded = (app: App) => prefs.excluded.some(({ id }) => id === app.id);
+  const toggleExcluded = (app: App) =>
+    save({
+      excluded: isExcluded(app)
+        ? prefs.excluded.filter(({ id }) => id !== app.id)
+        : [...prefs.excluded, app]
+    });
 
   const toggleAutostart = async (on: boolean) => {
     setFailed(false);
@@ -231,6 +242,17 @@ export function Settings(props: { items: Item[]; prefs: Prefs; onChange: (prefs:
         options={[[0, t.never], [1, t.days(1)], [7, t.days(7)], [30, t.days(30)]]}
         onChange={(keep_days) => limit({ keep_days })}
       />
+
+      <h2>{t.privacy}</h2>
+      <Row label={t.excluded} hint={t.excludedHint}>{null}</Row>
+      <div className="apps" role="group" aria-label={t.excluded}>
+        {appChoices(prefs.excluded, openApps).map((app) => (
+          <button key={app.id} aria-pressed={isExcluded(app)} onClick={() => toggleExcluded(app)}>
+            {isExcluded(app) && <EyeOff size={14} aria-hidden />}
+            {app.name}
+          </button>
+        ))}
+      </div>
       {pending && (
         <div className="confirm" role="alert">
           <span>{t.confirmDelete(wouldDelete(items, { ...prefs, ...pending }, Date.now()))}</span>

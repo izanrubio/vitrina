@@ -15,7 +15,7 @@ Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kb
 - **Lo ves antes de pegarlo.** Vista previa de imágenes, colores, código, enlaces y texto.
 - **Lo encuentras rápido.** Busca mientras escribes, sin importar los acentos, o filtra por tipo.
 - **Guarda lo importante.** Lo que fijas tiene su propio filtro y nunca se borra solo.
-- **Es privado.** Tu historial se guarda cifrado en tu equipo. Sin cuenta, sin conexión y sin telemetría. No guarda lo que las apps marcan como confidencial, como hacen la mayoría de gestores de contraseñas.
+- **Es privado.** Tu historial se guarda cifrado en tu equipo. Sin cuenta, sin conexión y sin telemetría. No guarda lo que las apps marcan como confidencial, como hacen la mayoría de gestores de contraseñas, y puedes elegir apps de las que nunca guarde nada.
 - **A tu gusto.** Tema, brillo, tamaño, idioma, atajo, dónde se abre, pegar con un clic, cuánto guarda y durante cuánto tiempo.
 - **En español e inglés**, claro y oscuro, según tu Windows o como tú elijas.
 

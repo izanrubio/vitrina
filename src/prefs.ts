@@ -1,3 +1,8 @@
+export interface App {
+  id: string;
+  name: string;
+}
+
 /** The settings, as the backend keeps them. */
 export interface Prefs {
   theme: "auto" | "light" | "dark";
@@ -12,6 +17,13 @@ export interface Prefs {
   max_items: number;
   /** Zero never deletes by age. */
   keep_days: number;
+  /** Nothing copied in these apps is recorded. */
+  excluded: App[];
+}
+
+/** Excluded apps first, then the open ones, each once. */
+export function appChoices(excluded: App[], open: App[]): App[] {
+  return [...excluded, ...open.filter((app) => !excluded.some(({ id }) => id === app.id))];
 }
 
 const DAY = 24 * 60 * 60 * 1000;

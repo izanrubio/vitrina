@@ -1,21 +1,26 @@
-//! The app Vitrina was opened from, which is where things get pasted.
+//! Which app is which: the one to paste into, and the ones copied from.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{ffi::c_void, path::Path, ptr::null_mut};
 use windows::{
-    core::{w, HSTRING, PCWSTR, PWSTR},
+    core::{w, BOOL, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, HWND},
+        Foundation::{CloseHandle, HWND, LPARAM},
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+        System::DataExchange::GetClipboardOwner,
         System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
-        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+        UI::WindowsAndMessaging::{
+            EnumWindows, FindWindowExW, GetForegroundWindow, GetWindowTextLengthW,
+            GetWindowThreadProcessId, IsWindowVisible,
+        },
     },
 };
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct App {
     /// Executable name, lowercase and without extension: `code`, `chrome`.
     pub id: String,
@@ -34,12 +39,57 @@ const NOT_AN_APP: [&str; 2] = ["explorer", "applicationframehost"];
 
 pub fn current() -> Target {
     let window = unsafe { GetForegroundWindow() };
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(HWND(window.0), Some(&mut pid)) };
     Target {
         window: window.0 as isize,
-        app: executable(pid).and_then(|path| describe(&path)),
+        app: app_of(window),
     }
+}
+
+fn app_of(window: HWND) -> Option<App> {
+    // Store apps live inside a frame that belongs to Windows.
+    let inner =
+        unsafe { FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None) };
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(inner.unwrap_or(window), Some(&mut pid)) };
+    describe(&executable(pid)?)
+}
+
+/// Whether what is in the clipboard came from one of these apps. Windows may
+/// not know who copied it, so the app in front counts too.
+pub fn copied_from(excluded: &[App]) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    let owner = unsafe { GetClipboardOwner() }.ok();
+    let front = unsafe { GetForegroundWindow() };
+    [owner, Some(front)]
+        .into_iter()
+        .flatten()
+        .filter_map(app_of)
+        .any(|app| excluded.iter().any(|other| other.id == app.id))
+}
+
+/// The apps with a window open, by name.
+#[tauri::command(async)]
+pub fn open_apps() -> Vec<App> {
+    let mut windows: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
+    let mut apps: Vec<App> = windows.into_iter().filter_map(app_of).collect();
+    apps.retain(|app| app.id != env!("CARGO_PKG_NAME"));
+    apps.sort_by_key(|app| (app.name.to_lowercase(), app.id.clone()));
+    apps.dedup_by(|a, b| a.id == b.id);
+    apps
+}
+
+/// Keeps the windows people can see; Windows hides some by cloaking them.
+unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
+    let mut cloaked = 0u32;
+    let size = size_of::<u32>() as u32;
+    let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size);
+    if IsWindowVisible(window).as_bool() && cloaked == 0 && GetWindowTextLengthW(window) > 0 {
+        (*(windows.0 as *mut Vec<HWND>)).push(window);
+    }
+    true.into()
 }
 
 fn describe(path: &str) -> Option<App> {

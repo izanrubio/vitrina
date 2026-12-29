@@ -15,7 +15,7 @@ Press <kbd>Alt</kbd>+<kbd>V</kbd>, find what you copied, press <kbd>Enter</kbd>:
 - **See before you paste.** Full previews of images, colors, code, links and text.
 - **Find it quickly.** Search as you type, ignoring accents, or filter by kind.
 - **Keep what matters.** Pinned items have their own filter and are never dropped.
-- **Private.** Your history is encrypted on your computer. No account, no network, no telemetry. Items that apps mark as confidential, as most password managers do, are skipped.
+- **Private.** Your history is encrypted on your computer. No account, no network, no telemetry. Items that apps mark as confidential, as most password managers do, are skipped, and you can choose apps it never records from.
 - **Yours.** Theme, glow, size, language, shortcut, where it opens, one-click pasting, how much it keeps and for how long.
 - **English and Spanish**, light and dark, following Windows unless you say otherwise.
 

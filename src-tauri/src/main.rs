@@ -197,6 +197,11 @@ fn watch(app: AppHandle) {
             seen = sequence;
             continue;
         }
+        let excluded = app.state::<settings::Current>().get().excluded;
+        if target::copied_from(&excluded) {
+            seen = sequence;
+            continue;
+        }
         let Ok(content) = clipboard::read() else {
             continue;
         };
@@ -395,6 +400,7 @@ fn main() {
             hide,
             autostart,
             set_autostart,
+            target::open_apps,
             settings::settings,
             settings::save_settings,
             shortcut::shortcut,

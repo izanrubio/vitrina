@@ -1,7 +1,7 @@
 //! What people can adjust. Only the interface knows what some of these mean;
 //! here they are kept, and applied where the window or the history needs them.
 
-use crate::Vitrina;
+use crate::{target::App, Vitrina};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, Theme};
@@ -22,6 +22,8 @@ pub struct Settings {
     pub max_items: usize,
     /// Zero keeps items until the limit pushes them out.
     pub keep_days: u64,
+    /// Nothing copied in these apps is recorded.
+    pub excluded: Vec<App>,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             suggestions: true,
             max_items: 500,
             keep_days: 0,
+            excluded: Vec::new(),
         }
     }
 }

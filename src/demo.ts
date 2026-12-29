@@ -47,7 +47,8 @@ let prefs: Prefs = {
   single_click: false,
   suggestions: true,
   max_items: 500,
-  keep_days: 0
+  keep_days: 0,
+  excluded: [{ id: "keepass", name: "KeePass" }]
 };
 const shortcut = { keys: "Alt+KeyV", active: true };
 
@@ -58,6 +59,11 @@ export function installDemo() {
       if (command === "list") return items;
       if (command === "shortcut") return shortcut;
       if (command === "settings") return prefs;
+      if (command === "open_apps")
+        return ["Discord", "Google Chrome", "Spotify", "Visual Studio Code", "WhatsApp"].map((name) => ({
+          id: name.toLowerCase(),
+          name
+        }));
       if (command === "save_settings") prefs = (args as { settings: Prefs }).settings;
       if (command === "set_shortcut") shortcut.keys = (args as { keys: string | null }).keys ?? shortcut.keys;
       if (command === "toggle_pin")
