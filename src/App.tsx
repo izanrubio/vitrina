@@ -8,6 +8,10 @@ import { filterItems, KINDS, kindOf, type Filter, type Item, type Kind } from ".
 import { suggest, type Target } from "./suggest";
 
 const FILTERS: (Filter | null)[] = [null, "pinned", ...KINDS];
+/** What each kind glows like; colors glow like themselves. */
+const GLOWS = { text: "#8f6bff", link: "#2fa4ff", code: "#22dba0", image: "#ff5fae" };
+const glow = (item: Item, kind: Kind) =>
+  ({ "--glow": kind === "color" ? item.text!.trim() : GLOWS[kind] }) as React.CSSProperties;
 const ICONS = { text: Type, link: Link2, code: Code2, color: Palette, image: Image };
 
 function Thumb({ item, kind }: { item: Item; kind: Kind }) {
@@ -111,7 +115,7 @@ export function App() {
   const currentKind = current && kindOf(current);
 
   return (
-    <main onKeyDown={onKeyDown}>
+    <main onKeyDown={onKeyDown} style={current && currentKind && glow(current, currentKind)}>
       <header>
         <Search size={18} />
         <input
@@ -169,6 +173,7 @@ export function App() {
                 <div
                   className="row"
                   role="option"
+                  style={glow(item, itemKind)}
                   aria-selected={i === index}
                   onClick={() => {
                     setSelected(i);
