@@ -2,6 +2,7 @@
 
 mod clipboard;
 mod crypt;
+mod settings;
 mod shortcut;
 mod store;
 mod target;
@@ -11,7 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         Mutex, MutexGuard,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use store::{Habit, Item, Store};
 use target::{App, Target};
@@ -19,11 +20,10 @@ use tauri::{
     http::{HeaderValue, Response, StatusCode},
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent, Wry,
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent, Wry,
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 struct Vitrina {
     store: Mutex<Store>,
@@ -76,13 +76,20 @@ fn copy(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), St
 }
 
 #[tauri::command(async)]
-fn paste(state: State<Vitrina>, window: WebviewWindow, id: &str, kind: &str) -> Result<(), String> {
+fn paste(
+    settings: State<settings::Current>,
+    state: State<Vitrina>,
+    window: WebviewWindow,
+    id: &str,
+    kind: &str,
+) -> Result<(), String> {
     state.write(&window, id)?;
     // Focus moves first: Windows only lets the focused app hand it over.
     let target = state.target().clone();
     let pasted = clipboard::paste_into(target.window);
     window.hide().map_err(|e| e.to_string())?;
-    if let (true, Some(app)) = (pasted, target.app) {
+    let learn = pasted && settings.get().suggestions;
+    if let (true, Some(app)) = (learn, target.app) {
         state
             .store()
             .pasted(id, kind, &app.id)
@@ -106,6 +113,36 @@ fn hide(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
 }
 
+/// Puts the window on the monitor in use, in its center or by the pointer.
+fn place(app: &AppHandle, window: &WebviewWindow) {
+    let monitor = app.cursor_position().and_then(|cursor| {
+        let monitor = app.monitor_from_point(cursor.x, cursor.y)?;
+        Ok(monitor.map(|monitor| (cursor, monitor)))
+    });
+    let Ok(Some((cursor, monitor))) = monitor else {
+        let _ = window.center();
+        return;
+    };
+    // Moving first lets the window take the size it has on that monitor.
+    let _ = window.set_position(*monitor.position());
+    if !app.state::<settings::Current>().get().at_cursor {
+        let _ = window.center();
+        return;
+    }
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    let area = monitor.work_area();
+    let fit = |pointer: f64, start: i32, room: u32, length: u32| {
+        let last = start + room.saturating_sub(length) as i32;
+        (pointer as i32).clamp(start, last.max(start))
+    };
+    let (start, room) = (area.position, area.size);
+    let x = fit(cursor.x, start.x, room.width, size.width);
+    let y = fit(cursor.y, start.y, room.height, size.height);
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
 fn toggle(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -121,14 +158,10 @@ fn toggle(app: &AppHandle) {
         app,
     });
     *state.target() = target;
-    // Open on the monitor being used, not always on the main one.
-    if let Ok(Some(monitor)) = app
-        .cursor_position()
-        .and_then(|cursor| app.monitor_from_point(cursor.x, cursor.y))
-    {
-        let _ = window.set_position(*monitor.position());
+    if let Err(error) = state.store().prune(store::now()) {
+        eprintln!("Could not drop old items: {error}");
     }
-    let _ = window.center();
+    place(app, &window);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit("opened", opened);
@@ -138,9 +171,23 @@ fn toggle(app: &AppHandle) {
 // ponytail: polls a counter four times a second, which costs next to nothing;
 // two copies within 250 ms keep only the last. A clipboard listener would not.
 fn watch(app: AppHandle) {
+    const PRUNE_EVERY: Duration = Duration::from_secs(600);
     let mut seen = clipboard::sequence();
+    let mut pruned = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(250));
+        // Items also expire when nothing is being copied.
+        if pruned.elapsed() > PRUNE_EVERY {
+            pruned = Instant::now();
+            if app
+                .state::<Vitrina>()
+                .store()
+                .prune(store::now())
+                .is_ok_and(|any| any)
+            {
+                let _ = app.emit("changed", ());
+            }
+        }
         let sequence = clipboard::sequence();
         if sequence == seen {
             continue;
@@ -171,51 +218,91 @@ fn watch(app: AppHandle) {
     }
 }
 
-/// Returns the "Open" entry, which shows the current shortcut.
-fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
-    const SPANISH: u16 = 0x0a;
-    let spanish = unsafe { GetUserDefaultUILanguage() } & 0x3ff == SPANISH;
-    let label = |en: &'static str, es: &'static str| if spanish { es } else { en };
+pub struct TrayMenu {
+    open: MenuItem<Wry>,
+    pause: CheckMenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    clear: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
 
-    let open = MenuItem::with_id(app, "open", label("Open", "Abrir"), true, None::<&str>)?;
-    let paused = label("Pause capture", "Pausar la captura");
-    let pause = CheckMenuItem::with_id(app, "pause", paused, true, false, None::<&str>)?;
-    let starts = app.autolaunch().is_enabled().unwrap_or(false);
-    let start = label("Start with Windows", "Iniciar con Windows");
-    let autostart = CheckMenuItem::with_id(app, "autostart", start, true, starts, None::<&str>)?;
-    let clear = label(
-        "Clear history (keeps pinned)",
-        "Vaciar historial (conserva los fijados)",
-    );
-    let clear = MenuItem::with_id(app, "clear", clear, true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", label("Quit", "Salir"), true, None::<&str>)?;
+impl TrayMenu {
+    fn translate(&self, spanish: bool) {
+        let pick = |en: &'static str, es: &'static str| if spanish { es } else { en };
+        let _ = self.open.set_text(pick("Open", "Abrir"));
+        let _ = self
+            .pause
+            .set_text(pick("Pause capture", "Pausar la captura"));
+        let _ = self
+            .autostart
+            .set_text(pick("Start with Windows", "Iniciar con Windows"));
+        let _ = self.clear.set_text(pick(
+            "Clear history (keeps pinned)",
+            "Vaciar historial (conserva los fijados)",
+        ));
+        let _ = self.quit.set_text(pick("Quit", "Salir"));
+    }
+}
+
+#[tauri::command]
+fn autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
+    let launcher = app.autolaunch();
+    let result = if on {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    // The tray shows what is true, whether or not that worked.
+    let real = launcher.is_enabled().unwrap_or(false);
+    let _ = app.state::<TrayMenu>().autostart.set_checked(real);
+    result.map_err(|e| e.to_string())
+}
+
+/// The texts come later, with the language, from `TrayMenu::translate`.
+fn build_tray(app: &AppHandle) -> tauri::Result<TrayMenu> {
+    let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
+    let check = |id: &str, on: bool| CheckMenuItem::with_id(app, id, "", true, on, None::<&str>);
+    let entries = TrayMenu {
+        open: item("open")?,
+        pause: check("pause", false)?,
+        autostart: check("autostart", autostart(app.clone()))?,
+        clear: item("clear")?,
+        quit: item("quit")?,
+    };
     let line = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &line, &pause, &autostart, &clear, &line, &quit],
+        &[
+            &entries.open,
+            &line,
+            &entries.pause,
+            &entries.autostart,
+            &entries.clear,
+            &line,
+            &entries.quit,
+        ],
     )?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip("Vitrina")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id.as_ref() {
+        .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => toggle(app),
             "pause" => {
+                let pause = &app.state::<TrayMenu>().pause;
                 let checked = pause.is_checked().unwrap_or(false);
                 app.state::<Vitrina>().paused.store(checked, Relaxed);
             }
             "autostart" => {
-                let launcher = app.autolaunch();
-                let wanted = autostart.is_checked().unwrap_or(false);
-                let result = if wanted {
-                    launcher.enable()
-                } else {
-                    launcher.disable()
-                };
-                if let Err(error) = result {
+                let on = !autostart(app.clone());
+                if let Err(error) = set_autostart(app.clone(), on) {
                     eprintln!("Could not change autostart: {error}");
-                    let _ = autostart.set_checked(!wanted);
                 }
             }
             "clear" => {
@@ -241,7 +328,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    Ok(open)
+    Ok(entries)
 }
 
 fn main() {
@@ -282,7 +369,11 @@ fn main() {
                 paused: AtomicBool::new(false),
                 target: Mutex::default(),
             });
-            let open = build_tray(app.handle())?;
+            let tray = build_tray(app.handle())?;
+            let open = tray.open.clone();
+            app.manage(tray);
+            app.manage(settings::load(dir.join("settings.json")));
+            settings::apply(app.handle())?;
             shortcut::start(app.handle(), dir.join("shortcut.txt"), open);
             let handle = app.handle().clone();
             std::thread::spawn(move || watch(handle));
@@ -302,6 +393,10 @@ fn main() {
             toggle_pin,
             remove,
             hide,
+            autostart,
+            set_autostart,
+            settings::settings,
+            settings::save_settings,
             shortcut::shortcut,
             shortcut::suspend_shortcut,
             shortcut::set_shortcut

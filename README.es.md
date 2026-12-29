@@ -16,7 +16,8 @@ Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kb
 - **Lo encuentras rápido.** Busca mientras escribes, sin importar los acentos, o filtra por tipo.
 - **Guarda lo importante.** Lo que fijas tiene su propio filtro y nunca se borra solo.
 - **Es privado.** Tu historial se guarda cifrado en tu equipo. Sin cuenta, sin conexión y sin telemetría. No guarda lo que las apps marcan como confidencial, como hacen la mayoría de gestores de contraseñas.
-- **En español e inglés**, claro y oscuro, según tu Windows.
+- **A tu gusto.** Tema, brillo, tamaño, idioma, atajo, dónde se abre, pegar con un clic, cuánto guarda y durante cuánto tiempo.
+- **En español e inglés**, claro y oscuro, según tu Windows o como tú elijas.
 
 ## Atajos
 
@@ -35,7 +36,7 @@ Con clic derecho en el icono de la bandeja puedes pausar la captura, iniciar Vit
 
 ## Conviene saber
 
-- Se guardan los últimos 500 elementos, más todos los fijados, en `%LOCALAPPDATA%\io.github.izanrubio.vitrina`.
+- Se guardan los últimos 500 elementos (se cambia en Ajustes), más todos los fijados, en `%LOCALAPPDATA%\io.github.izanrubio.vitrina`.
 - Windows cifra los archivos para tu cuenta de usuario. No los pueden leer otras cuentas ni quien los copie; un programa que ejecutes tú sí podría.
 - El texto se pega sin formato. Los archivos copiados y los textos de más de 1 MB todavía no se guardan.
 - Windows no deja que Vitrina escriba en apps abiertas como administrador. El elemento queda copiado: pulsa <kbd>Ctrl</kbd>+<kbd>V</kbd>.

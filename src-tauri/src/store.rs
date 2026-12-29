@@ -7,10 +7,13 @@ use std::{
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Unpinned items kept before the oldest ones are dropped.
+/// Unpinned items kept before the oldest ones are dropped, unless changed.
 const MAX_UNPINNED: usize = 500;
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Pastes remembered per app. Past this, old habits fade so new ones can win.
 const MAX_HABIT: u32 = 50;
@@ -41,6 +44,15 @@ pub struct Store {
     dir: PathBuf,
     items: Vec<Item>,
     habits: HashMap<String, Habit>,
+    max_unpinned: usize,
+    keep_days: u64,
+}
+
+/// Milliseconds since the epoch.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 /// FNV-1a: unlike std's hasher, the same in every version, as ids are saved.
@@ -55,29 +67,24 @@ impl Store {
     pub fn open(dir: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(dir.join("images"))?;
         let file = dir.join("history.dat");
-        let mut store = match read(&file) {
-            Ok(items) => Self {
-                items,
-                // Only a convenience: if damaged, it starts learning again.
-                habits: read(&dir.join("habits.dat")).unwrap_or_default(),
-                dir,
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self {
-                dir,
-                items: Vec::new(),
-                habits: HashMap::new(),
-            },
+        let items = match read(&file) {
+            Ok(items) => items,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 // Keep an unreadable history aside instead of overwriting it.
                 eprintln!("history.dat is unreadable: {error}");
                 fs::rename(&file, dir.join("history.broken.dat"))?;
-                Self {
-                    dir,
-                    items: Vec::new(),
-                    habits: HashMap::new(),
-                }
+                Vec::new()
             }
             Err(error) => return Err(error),
+        };
+        let mut store = Self {
+            items,
+            // Only a convenience: if damaged, it starts learning again.
+            habits: read(&dir.join("habits.dat")).unwrap_or_default(),
+            dir,
+            max_unpinned: MAX_UNPINNED,
+            keep_days: 0,
         };
         store.encrypt_old_files()?;
         Ok(store)
@@ -154,12 +161,42 @@ impl Store {
             item.pinned |= old.pinned;
             item.pasted_in = old.pasted_in;
         }
+        let now = item.at;
         self.items.insert(0, item);
+        if self.prune(now)? {
+            return Ok(());
+        }
+        self.save()
+    }
+
+    /// Zero days keeps items until the limit pushes them out.
+    pub fn set_limits(&mut self, max_unpinned: usize, keep_days: u64) -> io::Result<()> {
+        self.max_unpinned = max_unpinned;
+        self.keep_days = keep_days;
+        self.prune(now()).map(drop)
+    }
+
+    /// Drops what is over the limits, never pinned items. Says if anything was.
+    pub fn prune(&mut self, now: u64) -> io::Result<bool> {
+        let oldest = match self.keep_days {
+            0 => 0,
+            days => now.saturating_sub(days * DAY_MS),
+        };
         let mut unpinned = 0;
-        self.retain(|item| {
-            unpinned += usize::from(!item.pinned);
-            item.pinned || unpinned <= MAX_UNPINNED
-        })
+        let keep: Vec<bool> = self
+            .items
+            .iter()
+            .map(|item| {
+                unpinned += usize::from(!item.pinned);
+                item.pinned || (unpinned <= self.max_unpinned && item.at >= oldest)
+            })
+            .collect();
+        if keep.iter().all(|keep| *keep) {
+            return Ok(false);
+        }
+        let mut keep = keep.into_iter();
+        self.retain(|_| keep.next().unwrap_or(true))?;
+        Ok(true)
     }
 
     pub fn toggle_pin(&mut self, id: &str) -> io::Result<()> {
@@ -312,6 +349,21 @@ mod tests {
         assert_eq!(reopened.image("img").unwrap(), b"png");
         reopened.clear().unwrap();
         assert!(reopened.items().is_empty() && !reopened.has_image("img"));
+    }
+
+    #[test]
+    fn lower_limits_and_age_drop_only_unpinned_items() {
+        let mut store = store("limits");
+        for (name, age) in [("pinned", 90), ("old", 40), ("week", 5), ("new", 0)] {
+            let at = now() - age * DAY_MS;
+            store.add(Item { at, ..text(name) }).unwrap();
+        }
+        store.toggle_pin(&content_id(b"pinned")).unwrap();
+        store.set_limits(500, 30).unwrap();
+        assert_eq!(texts(&store), ["new", "week", "pinned"]);
+        store.set_limits(1, 0).unwrap();
+        assert_eq!(texts(&store), ["new", "pinned"]);
+        assert_eq!(Store::open(store.dir.clone()).unwrap().items().len(), 2);
     }
 
     #[test]

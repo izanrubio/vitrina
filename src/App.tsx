@@ -2,16 +2,19 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Code2, Copy, Image, Link2, Palette, Pin, PinOff, Search, Settings2, Trash2, Type } from "lucide-react";
-import { ago, t } from "./i18n";
+import { ago, setLanguage, t } from "./i18n";
 import { Settings } from "./Settings";
 import { filterItems, KINDS, kindOf, type Filter, type Item, type Kind } from "./items";
+import type { Prefs } from "./prefs";
 import { suggest, type Target } from "./suggest";
 
 const FILTERS: (Filter | null)[] = [null, "pinned", ...KINDS];
 /** What each kind glows like; colors glow like themselves. */
 const GLOWS = { text: "#8f6bff", link: "#2fa4ff", code: "#22dba0", image: "#ff5fae" };
-const glow = (item: Item, kind: Kind) =>
-  ({ "--glow": kind === "color" ? item.text!.trim() : GLOWS[kind] }) as React.CSSProperties;
+const glow = (item: Item, kind: Kind, fixed: string | null) =>
+  ({
+    "--glow": fixed ?? (kind === "color" ? item.text!.trim() : GLOWS[kind])
+  }) as React.CSSProperties;
 const ICONS = { text: Type, link: Link2, code: Code2, color: Palette, image: Image };
 
 function Thumb({ item, kind }: { item: Item; kind: Kind }) {
@@ -37,7 +40,10 @@ function Preview({ item, kind }: { item: Item; kind: Kind }) {
   return <pre className={`preview-text ${kind}`}>{item.text}</pre>;
 }
 
-export function App() {
+export function App({ initialPrefs }: { initialPrefs: Prefs }) {
+  const [prefs, setPrefs] = useState(initialPrefs);
+  // The texts are read while rendering, so the language goes before them.
+  setLanguage(prefs.language);
   const [items, setItems] = useState<Item[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter | null>(null);
@@ -68,10 +74,16 @@ export function App() {
     };
   }, [refresh]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.colorScheme = prefs.theme === "auto" ? "" : prefs.theme;
+    root.dataset.glow = prefs.glow;
+  }, [prefs]);
+
   // Searching or filtering already says what is wanted, so no guessing then.
   const [results, suggested] = useMemo(
-    () => (query || filter ? [filterItems(items, query, filter), 0] : suggest(items, target)),
-    [items, query, filter, target]
+    () => (query || filter ? [filterItems(items, query, filter), 0] : suggest(items, prefs.suggestions ? target : null)),
+    [items, query, filter, target, prefs.suggestions]
   );
   const index = Math.min(selected, Math.max(0, results.length - 1));
   const current = results[index];
@@ -94,7 +106,7 @@ export function App() {
     setSelected(0);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     if (settings) {
       if (e.key === "Escape") setSettings(false);
       return;
@@ -112,10 +124,16 @@ export function App() {
     e.preventDefault();
   };
 
+  // On the window, because the focus is lost when a clicked button goes away.
+  useEffect(() => {
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   const currentKind = current && kindOf(current);
 
   return (
-    <main onKeyDown={onKeyDown} style={current && currentKind && glow(current, currentKind)}>
+    <main style={current && currentKind && glow(current, currentKind, prefs.glow_color)}>
       <header>
         <Search size={18} />
         <input
@@ -160,7 +178,7 @@ export function App() {
       </nav>
 
       {settings ? (
-        <Settings />
+        <Settings items={items} prefs={prefs} onChange={setPrefs} />
       ) : current && currentKind ? (
         <div className="body">
           <div className="list" role="listbox" ref={list}>
@@ -173,13 +191,14 @@ export function App() {
                 <div
                   className="row"
                   role="option"
-                  style={glow(item, itemKind)}
+                  style={glow(item, itemKind, prefs.glow_color)}
                   aria-selected={i === index}
                   onClick={() => {
+                    if (prefs.single_click) return run("paste", item);
                     setSelected(i);
                     input.current?.focus();
                   }}
-                  onDoubleClick={() => run("paste", item)}
+                  onDoubleClick={() => !prefs.single_click && run("paste", item)}
                 >
                   <Thumb item={item} kind={itemKind} />
                   <span className="row-text">

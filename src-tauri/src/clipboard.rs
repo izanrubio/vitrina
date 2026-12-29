@@ -1,11 +1,8 @@
 //! Reading and writing the Windows clipboard, and pasting into other apps.
 
-use crate::store::{content_id, ImageInfo, Item, Store};
+use crate::store::{content_id, now, ImageInfo, Item, Store};
 use arboard::{Clipboard, Error, ImageData};
-use std::{
-    io::Cursor,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{io::Cursor, time::Duration};
 use windows::{
     core::w,
     Win32::{
@@ -106,9 +103,6 @@ pub fn read() -> Result<Option<Content>, Error> {
 
 /// Turns copied content into a history item, saving images on the way.
 pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
-    let at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64);
     let (id, text, image) = match content {
         Content::Text(text) => (content_id(text.as_bytes()), Some(text), None),
         Content::Image(data) => {
@@ -140,7 +134,7 @@ pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
         text,
         image,
         pinned: false,
-        at,
+        at: now(),
         pasted_in: Vec::new(),
     })
 }

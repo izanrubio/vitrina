@@ -18,6 +18,41 @@ const en = {
   forApp: (app: string) => `For ${app}`,
   recent: "Recent",
   settings: "Settings",
+  appearance: "Appearance",
+  behavior: "Behavior",
+  history: "History",
+  theme: "Theme",
+  auto: "Automatic",
+  light: "Light",
+  dark: "Dark",
+  glow: "Glow",
+  off: "Off",
+  soft: "Soft",
+  vivid: "Vivid",
+  glowColor: "Glow color",
+  glowByContent: "Follows what is selected",
+  size: "Size",
+  small: "Small",
+  normal: "Normal",
+  large: "Large",
+  language: "Language",
+  opensAt: "Opens",
+  center: "In the center",
+  cursor: "By the pointer",
+  pasteWith: "Paste with the mouse",
+  doubleClick: "Double click",
+  singleClick: "Single click",
+  suggestions: "Suggest by app",
+  suggestionsHint: "Puts what suits the app you are in near the top",
+  autostart: "Start with Windows",
+  maxItems: "Items to keep",
+  maxItemsHint: "Pinned items don't count and are never deleted",
+  keepFor: "Delete automatically",
+  never: "Never",
+  days: (n: number) => (n === 1 ? "After 1 day" : `After ${n} days`),
+  confirmDelete: (n: number) => (n === 1 ? "This deletes 1 item now." : `This deletes ${n} items now.`),
+  cancel: "Cancel",
+  saveFailed: "The change could not be saved",
   shortcut: "Shortcut to open Vitrina",
   shortcutHint: "Click it and press the keys you want",
   pressKeys: "Press the keys… (Esc cancels)",
@@ -46,6 +81,41 @@ const es: typeof en = {
   forApp: (app: string) => `Para ${app}`,
   recent: "Recientes",
   settings: "Ajustes",
+  appearance: "Aspecto",
+  behavior: "Comportamiento",
+  history: "Historial",
+  theme: "Tema",
+  auto: "Automático",
+  light: "Claro",
+  dark: "Oscuro",
+  glow: "Brillo",
+  off: "Sin brillo",
+  soft: "Suave",
+  vivid: "Intenso",
+  glowColor: "Color del brillo",
+  glowByContent: "Según lo seleccionado",
+  size: "Tamaño",
+  small: "Pequeño",
+  normal: "Normal",
+  large: "Grande",
+  language: "Idioma",
+  opensAt: "Se abre",
+  center: "En el centro",
+  cursor: "Junto al ratón",
+  pasteWith: "Pegar con el ratón",
+  doubleClick: "Doble clic",
+  singleClick: "Un clic",
+  suggestions: "Sugerencias por app",
+  suggestionsHint: "Pone arriba lo que encaja con la app en la que estás",
+  autostart: "Iniciar con Windows",
+  maxItems: "Elementos que guarda",
+  maxItemsHint: "Los fijados no cuentan y nunca se borran solos",
+  keepFor: "Borrar automáticamente",
+  never: "Nunca",
+  days: (n: number) => (n === 1 ? "Tras 1 día" : `Tras ${n} días`),
+  confirmDelete: (n: number) => (n === 1 ? "Se borrará 1 elemento ahora." : `Se borrarán ${n} elementos ahora.`),
+  cancel: "Cancelar",
+  saveFailed: "No se ha podido guardar el cambio",
   shortcut: "Atajo para abrir Vitrina",
   shortcutHint: "Haz clic y pulsa las teclas que quieras",
   pressKeys: "Pulsa las teclas… (Esc cancela)",
@@ -54,9 +124,16 @@ const es: typeof en = {
   characters: "caracteres"
 };
 
-export const t = navigator.language.startsWith("es") ? es : en;
+export let t = en;
+let relative: Intl.RelativeTimeFormat;
 
-const relative = new Intl.RelativeTimeFormat(navigator.language, { numeric: "auto", style: "short" });
+export function setLanguage(choice: "auto" | "es" | "en") {
+  const language = choice === "auto" ? navigator.language : choice;
+  t = language.startsWith("es") ? es : en;
+  relative = new Intl.RelativeTimeFormat(language, { numeric: "auto", style: "short" });
+  document.documentElement.lang = language;
+}
+setLanguage("auto");
 
 export function ago(at: number): string {
   const minutes = Math.round((at - Date.now()) / 60_000);

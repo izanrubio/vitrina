@@ -1,6 +1,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Item } from "./items";
+import type { Prefs } from "./prefs";
 
 // Sample history for `bun run dev` in a plain browser: design work and
 // screenshots without exposing anyone's real clipboard.
@@ -36,6 +37,18 @@ items.splice(2, 0, {
   pasted_in: []
 });
 
+let prefs: Prefs = {
+  theme: "auto",
+  glow: "vivid",
+  glow_color: null,
+  size: "normal",
+  language: "auto",
+  at_cursor: false,
+  single_click: false,
+  suggestions: true,
+  max_items: 500,
+  keep_days: 0
+};
 const shortcut = { keys: "Alt+KeyV", active: true };
 
 export function installDemo() {
@@ -44,6 +57,8 @@ export function installDemo() {
       const id = (args as { id?: string })?.id;
       if (command === "list") return items;
       if (command === "shortcut") return shortcut;
+      if (command === "settings") return prefs;
+      if (command === "save_settings") prefs = (args as { settings: Prefs }).settings;
       if (command === "set_shortcut") shortcut.keys = (args as { keys: string | null }).keys ?? shortcut.keys;
       if (command === "toggle_pin")
         items = items.map((i) => (i.id === id ? { ...i, pinned: !i.pinned } : i));
