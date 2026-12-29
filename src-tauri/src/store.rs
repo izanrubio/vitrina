@@ -1,7 +1,13 @@
 //! The history itself: what is kept, in which order, and where on disk.
+//! Everything is written encrypted.
 
-use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, io, path::PathBuf};
+use crate::crypt;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 /// Unpinned items kept before the oldest ones are dropped.
 const MAX_UNPINNED: usize = 500;
@@ -16,7 +22,6 @@ pub type Habit = HashMap<String, u32>;
 pub struct ImageInfo {
     pub width: usize,
     pub height: usize,
-    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,26 +54,70 @@ pub fn content_id(bytes: &[u8]) -> String {
 impl Store {
     pub fn open(dir: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(dir.join("images"))?;
-        let file = dir.join("history.json");
-        let items = match fs::read(&file) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(items) => items,
-                Err(error) => {
-                    // Keep an unreadable history aside instead of overwriting it.
-                    eprintln!("history.json is unreadable: {error}");
-                    fs::rename(&file, dir.join("history.broken.json"))?;
-                    Vec::new()
-                }
+        let file = dir.join("history.dat");
+        let mut store = match read(&file) {
+            Ok(items) => Self {
+                items,
+                // Only a convenience: if damaged, it starts learning again.
+                habits: read(&dir.join("habits.dat")).unwrap_or_default(),
+                dir,
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self {
+                dir,
+                items: Vec::new(),
+                habits: HashMap::new(),
+            },
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                // Keep an unreadable history aside instead of overwriting it.
+                eprintln!("history.dat is unreadable: {error}");
+                fs::rename(&file, dir.join("history.broken.dat"))?;
+                Self {
+                    dir,
+                    items: Vec::new(),
+                    habits: HashMap::new(),
+                }
+            }
             Err(error) => return Err(error),
         };
-        // Only a convenience: if it is missing or damaged, start learning again.
-        let habits = fs::read(dir.join("habits.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Ok(Self { dir, items, habits })
+        store.encrypt_old_files()?;
+        Ok(store)
+    }
+
+    /// Versions before encryption left plain files behind. They are deleted
+    /// only once their encrypted copy is on disk.
+    fn encrypt_old_files(&mut self) -> io::Result<()> {
+        let old_history = self.dir.join("history.json");
+        if !old_history.exists() {
+            return Ok(());
+        }
+        if !self.dir.join("history.dat").exists() {
+            let Ok(items) = serde_json::from_slice::<Vec<Item>>(&fs::read(&old_history)?) else {
+                return fs::rename(&old_history, self.dir.join("history.broken.json"));
+            };
+            for item in items.iter().filter(|item| item.image.is_some()) {
+                match fs::read(self.old_image_path(&item.id)) {
+                    Ok(png) => self.save_image(&item.id, &png)?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            self.items = items;
+            self.habits = fs::read(self.dir.join("habits.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            self.save()?;
+        }
+        for item in self.items.iter().filter(|item| item.image.is_some()) {
+            let _ = fs::remove_file(self.old_image_path(&item.id));
+        }
+        let _ = fs::remove_file(self.dir.join("habits.json"));
+        // Last, as its presence is what says there is still work to do.
+        fs::remove_file(old_history)
+    }
+
+    fn old_image_path(&self, id: &str) -> PathBuf {
+        self.dir.join("images").join(format!("{id}.png"))
     }
 
     pub fn items(&self) -> &[Item] {
@@ -79,8 +128,22 @@ impl Store {
         self.items.iter().find(|item| item.id == id)
     }
 
-    pub fn image_path(&self, id: &str) -> PathBuf {
-        self.dir.join("images").join(format!("{id}.png"))
+    fn image_path(&self, id: &str) -> PathBuf {
+        self.dir.join("images").join(format!("{id}.dat"))
+    }
+
+    pub fn has_image(&self, id: &str) -> bool {
+        self.image_path(id).exists()
+    }
+
+    pub fn save_image(&self, id: &str, png: &[u8]) -> io::Result<()> {
+        write(&self.image_path(id), png)
+    }
+
+    /// The PNG of an item in the history.
+    pub fn image(&self, id: &str) -> io::Result<Vec<u8>> {
+        let item = self.get(id).ok_or(io::ErrorKind::NotFound)?;
+        Ok(crypt::decrypt(&fs::read(self.image_path(&item.id))?)?)
     }
 
     /// Puts an item on top. One already in the history moves up, keeping its
@@ -141,23 +204,37 @@ impl Store {
     fn retain(&mut self, mut keep: impl FnMut(&Item) -> bool) -> io::Result<()> {
         let (kept, dropped): (Vec<_>, Vec<_>) = self.items.drain(..).partition(|item| keep(item));
         self.items = kept;
-        for image in dropped.into_iter().filter_map(|item| item.image) {
-            let _ = fs::remove_file(image.path);
+        for item in dropped.iter().filter(|item| item.image.is_some()) {
+            let _ = fs::remove_file(self.image_path(&item.id));
         }
         self.save()
     }
 
-    /// Written aside and swapped in, so a crash can't leave half a file.
     fn save(&self) -> io::Result<()> {
-        self.replace("history.json", serde_json::to_vec(&self.items)?)?;
-        self.replace("habits.json", serde_json::to_vec(&self.habits)?)
+        write(
+            &self.dir.join("history.dat"),
+            &serde_json::to_vec(&self.items)?,
+        )?;
+        write(
+            &self.dir.join("habits.dat"),
+            &serde_json::to_vec(&self.habits)?,
+        )
     }
+}
 
-    fn replace(&self, name: &str, bytes: Vec<u8>) -> io::Result<()> {
-        let temp = self.dir.join(format!("{name}.tmp"));
-        fs::write(&temp, bytes)?;
-        fs::rename(temp, self.dir.join(name))
-    }
+/// `InvalidData` means the file is there but makes no sense to this user.
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let bytes = fs::read(path)?;
+    let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
+    let bytes = crypt::decrypt(&bytes).map_err(|e| invalid(e.to_string()))?;
+    serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))
+}
+
+/// Encrypted, written aside and swapped in, so a crash can't leave half a file.
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = path.with_extension("tmp");
+    fs::write(&temp, crypt::encrypt(bytes)?)?;
+    fs::rename(temp, path)
 }
 
 #[cfg(test)]
@@ -213,28 +290,47 @@ mod tests {
         assert!(store.get(&content_id(b"0")).is_none());
     }
 
+    fn image(id: &str) -> Item {
+        Item {
+            id: id.into(),
+            text: None,
+            image: Some(ImageInfo {
+                width: 1,
+                height: 1,
+            }),
+            ..text("")
+        }
+    }
+
     #[test]
     fn history_survives_a_restart_and_clearing_deletes_images() {
         let mut store = store("disk");
-        let path = store.image_path("img");
-        fs::write(&path, b"png").unwrap();
-        let image = ImageInfo {
-            width: 1,
-            height: 1,
-            path: path.clone(),
-        };
-        store
-            .add(Item {
-                id: "img".into(),
-                text: None,
-                image: Some(image),
-                ..text("")
-            })
-            .unwrap();
+        store.save_image("img", b"png").unwrap();
+        store.add(image("img")).unwrap();
         let mut reopened = Store::open(store.dir.clone()).unwrap();
         assert_eq!(reopened.items(), store.items());
+        assert_eq!(reopened.image("img").unwrap(), b"png");
         reopened.clear().unwrap();
-        assert!(reopened.items().is_empty() && !path.exists());
+        assert!(reopened.items().is_empty() && !reopened.has_image("img"));
+    }
+
+    #[test]
+    fn nothing_readable_is_left_on_disk() {
+        let mut store = store("secret");
+        store.save_image("img", b"SECRET").unwrap();
+        store.add(image("img")).unwrap();
+        store.add(text("SECRET")).unwrap();
+        for dir in [store.dir.clone(), store.dir.join("images")] {
+            for file in fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+            {
+                if file.is_file() {
+                    let bytes = fs::read(&file).unwrap();
+                    assert!(!bytes.windows(6).any(|part| part == b"SECRET"), "{file:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -255,18 +351,30 @@ mod tests {
     }
 
     #[test]
-    fn a_history_from_the_first_version_still_opens() {
+    fn files_from_before_encryption_are_converted_and_deleted() {
         let store = store("upgrade");
-        let old = br#"[{"id":"1","text":"a","image":null,"pinned":true,"at":5}]"#;
-        fs::write(store.dir.join("history.json"), old).unwrap();
-        assert_eq!(texts(&Store::open(store.dir.clone()).unwrap()), ["a"]);
+        let dir = store.dir.clone();
+        let old = br#"[{"id":"1","text":"a","image":null,"pinned":true,"at":5},
+            {"id":"2","text":null,"image":{"width":1,"height":1,"path":"x"},"pinned":false,"at":4}]"#;
+        fs::write(dir.join("history.json"), old).unwrap();
+        fs::write(dir.join("habits.json"), br#"{"code":{"text":3}}"#).unwrap();
+        fs::write(store.old_image_path("2"), b"png").unwrap();
+        for _ in 0..2 {
+            let store = Store::open(dir.clone()).unwrap();
+            assert_eq!(texts(&store), ["a"]);
+            assert!(store.items()[0].pinned);
+            assert_eq!(store.image("2").unwrap(), b"png");
+            assert_eq!(store.habit("code")["text"], 3);
+        }
+        assert!(!dir.join("history.json").exists() && !dir.join("habits.json").exists());
+        assert!(!store.old_image_path("2").exists());
     }
 
     #[test]
     fn an_unreadable_history_is_set_aside() {
         let store = store("broken");
-        fs::write(store.dir.join("history.json"), b"{nope").unwrap();
+        fs::write(store.dir.join("history.dat"), b"nope").unwrap();
         assert!(Store::open(store.dir.clone()).unwrap().items().is_empty());
-        assert!(store.dir.join("history.broken.json").exists());
+        assert!(store.dir.join("history.broken.dat").exists());
     }
 }

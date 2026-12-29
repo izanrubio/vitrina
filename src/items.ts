@@ -1,7 +1,7 @@
 export interface Item {
   id: string;
   text: string | null;
-  image: { width: number; height: number; path: string } | null;
+  image: { width: number; height: number } | null;
   pinned: boolean;
   /** When it was last copied, in ms since the epoch. */
   at: number;

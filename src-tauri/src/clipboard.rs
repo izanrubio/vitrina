@@ -2,13 +2,21 @@
 
 use crate::store::{content_id, ImageInfo, Item, Store};
 use arboard::{Clipboard, Error, ImageData};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    io::Cursor,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use windows::{
     core::w,
     Win32::{
-        Foundation::HWND,
-        System::DataExchange::{
-            GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        Foundation::{GlobalFree, HANDLE, HWND},
+        System::{
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber,
+                IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+                SetClipboardData,
+            },
+            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
         },
         UI::{
             Input::KeyboardAndMouse::{
@@ -22,6 +30,9 @@ use windows::{
 
 /// Longer texts are left out: they would slow the history down for little use.
 const MAX_TEXT_BYTES: usize = 1_000_000;
+
+const CF_DIB: u32 = 8;
+const CF_UNICODETEXT: u32 = 13;
 
 pub enum Content {
     Text(String),
@@ -67,7 +78,7 @@ pub fn read() -> Result<Option<Content>, Error> {
     }
 }
 
-/// Turns copied content into a history item, saving images as PNG files.
+/// Turns copied content into a history item, saving images on the way.
 pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -76,21 +87,24 @@ pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
         Content::Text(text) => (content_id(text.as_bytes()), Some(text), None),
         Content::Image(data) => {
             let id = content_id(&data.bytes);
-            let path = store.image_path(&id);
-            if !path.exists() {
-                image::save_buffer(
-                    &path,
+            if !store.has_image(&id) {
+                let mut png = Cursor::new(Vec::new());
+                image::write_buffer_with_format(
+                    &mut png,
                     &data.bytes,
                     data.width as u32,
                     data.height as u32,
                     image::ColorType::Rgba8,
+                    image::ImageFormat::Png,
                 )
                 .map_err(|e| e.to_string())?;
+                store
+                    .save_image(&id, png.get_ref())
+                    .map_err(|e| e.to_string())?;
             }
             let info = ImageInfo {
                 width: data.width,
                 height: data.height,
-                path,
             };
             (id, None, Some(info))
         }
@@ -105,22 +119,76 @@ pub fn to_item(content: Content, store: &Store) -> Result<Item, String> {
     })
 }
 
-pub fn write(item: &Item) -> Result<(), String> {
-    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
-    if let Some(text) = &item.text {
-        return clipboard.set_text(text).map_err(|e| e.to_string());
+pub fn write_text(window: isize, text: &str) -> Result<(), String> {
+    let bytes = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes);
+    write(window, &[(CF_UNICODETEXT, bytes.collect())])
+}
+
+pub fn write_image(window: isize, png: Vec<u8>) -> Result<(), String> {
+    let pixels = image::load_from_memory(&png).map_err(|e| e.to_string())?;
+    let bitmap = to_dib(&pixels.into_rgba8());
+    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    // Apps take the first format they know, and PNG keeps transparency.
+    write(window, &[(png_format, png), (CF_DIB, bitmap)])
+}
+
+/// Replaces the clipboard's content in one go. Opening it in the name of a
+/// window matters: without one, Windows lets other programs, and our own
+/// watcher, open it too and close it halfway through.
+fn write(window: isize, formats: &[(u32, Vec<u8>)]) -> Result<(), String> {
+    let window = HWND(window as *mut _);
+    let mut opened = unsafe { OpenClipboard(Some(window)) };
+    for _ in 0..50 {
+        if opened.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        opened = unsafe { OpenClipboard(Some(window)) };
     }
-    let info = item.image.as_ref().ok_or("This item is empty")?;
-    let pixels = image::open(&info.path)
-        .map_err(|e| e.to_string())?
-        .into_rgba8();
-    clipboard
-        .set_image(ImageData {
-            width: pixels.width() as usize,
-            height: pixels.height() as usize,
-            bytes: pixels.into_raw().into(),
-        })
-        .map_err(|e| e.to_string())
+    opened.map_err(|e| e.to_string())?;
+    let result = unsafe { EmptyClipboard() }
+        .and_then(|()| formats.iter().try_for_each(|(id, bytes)| put(*id, bytes)));
+    let _ = unsafe { CloseClipboard() };
+    result.map_err(|e| e.to_string())
+}
+
+fn put(format: u32, bytes: &[u8]) -> windows::core::Result<()> {
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
+        let target = GlobalLock(memory);
+        if target.is_null() {
+            let error = windows::core::Error::from_thread();
+            let _ = GlobalFree(Some(memory));
+            return Err(error);
+        }
+        target
+            .cast::<u8>()
+            .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        let _ = GlobalUnlock(memory);
+        // Once accepted, the memory belongs to Windows.
+        if let Err(error) = SetClipboardData(format, Some(HANDLE(memory.0))) {
+            let _ = GlobalFree(Some(memory));
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// A Windows bitmap: a 40-byte header, then BGRA rows from the bottom up.
+fn to_dib(pixels: &image::RgbaImage) -> Vec<u8> {
+    let (width, height) = pixels.dimensions();
+    let mut dib = Vec::with_capacity(40 + pixels.len());
+    // Size, width, height, then one plane of 32 bits per pixel.
+    for field in [40, width, height, 1 | 32 << 16, 0, pixels.len() as u32] {
+        dib.extend(field.to_le_bytes());
+    }
+    dib.resize(40, 0);
+    for row in pixels.rows().rev() {
+        for image::Rgba([r, g, b, a]) in row {
+            dib.extend([b, g, r, a]);
+        }
+    }
+    dib
 }
 
 /// Gives focus back to `window` and presses Ctrl+V there. If Windows refuses
@@ -162,5 +230,21 @@ fn key((key, flags): (VIRTUAL_KEY, KEYBD_EVENT_FLAGS)) -> INPUT {
                 ..Default::default()
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitmaps_are_upside_down_and_bgra() {
+        let pixels = image::RgbaImage::from_raw(1, 2, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let dib = to_dib(&pixels);
+        assert_eq!(
+            dib[..16],
+            [40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0]
+        );
+        assert_eq!(dib[40..], [7, 6, 5, 8, 3, 2, 1, 4]);
     }
 }

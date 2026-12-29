@@ -30,17 +30,21 @@ let items: Item[] = texts.map(([text, pinned = false], i) => ({
 items.splice(2, 0, {
   id: "img",
   text: null,
-  image: { width: 960, height: 540, path: `data:image/svg+xml,${encodeURIComponent(svg)}` },
+  image: { width: 960, height: 540 },
   pinned: false,
   at: Date.now() - 12 * 60_000,
   pasted_in: []
 });
+
+const shortcut = { keys: "Alt+KeyV", active: true };
 
 export function installDemo() {
   mockIPC(
     (command, args) => {
       const id = (args as { id?: string })?.id;
       if (command === "list") return items;
+      if (command === "shortcut") return shortcut;
+      if (command === "set_shortcut") shortcut.keys = (args as { keys: string | null }).keys ?? shortcut.keys;
       if (command === "toggle_pin")
         items = items.map((i) => (i.id === id ? { ...i, pinned: !i.pinned } : i));
       if (command === "remove") items = items.filter((i) => i.id !== id);
@@ -48,13 +52,13 @@ export function installDemo() {
     },
     { shouldMockEvents: true }
   );
-  window.__TAURI_INTERNALS__.convertFileSrc = (path: string) => path;
+  window.__TAURI_INTERNALS__.convertFileSrc = () => `data:image/svg+xml,${encodeURIComponent(svg)}`;
   document.documentElement.classList.add("demo");
   setTimeout(() => emit("opened", { id: "code", name: "Visual Studio Code", habits: {} }), 300);
 }
 
 declare global {
   interface Window {
-    __TAURI_INTERNALS__: { convertFileSrc: (path: string) => string };
+    __TAURI_INTERNALS__: { convertFileSrc: () => string };
   }
 }

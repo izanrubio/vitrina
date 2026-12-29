@@ -15,14 +15,14 @@ Press <kbd>Alt</kbd>+<kbd>V</kbd>, find what you copied, press <kbd>Enter</kbd>:
 - **See before you paste.** Full previews of images, colors, code, links and text.
 - **Find it quickly.** Search as you type, ignoring accents, or filter by kind.
 - **Keep what matters.** Pinned items have their own filter and are never dropped.
-- **Private.** No account, no network, no telemetry. Items that apps mark as confidential, as most password managers do, are skipped.
+- **Private.** Your history is encrypted on your computer. No account, no network, no telemetry. Items that apps mark as confidential, as most password managers do, are skipped.
 - **English and Spanish**, light and dark, following Windows.
 
 ## Shortcuts
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Alt</kbd>+<kbd>V</kbd> | Open or close |
+| <kbd>Alt</kbd>+<kbd>V</kbd> | Open or close (change it in Settings) |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move through the history |
 | <kbd>Enter</kbd> | Paste the selected item |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste one of the first nine |
@@ -35,7 +35,8 @@ Right-click the tray icon to pause capture, start with Windows or clear the hist
 
 ## Good to know
 
-- The last 500 items are kept, plus every pinned one, in `%LOCALAPPDATA%\io.github.izanrubio.vitrina`. They are **not encrypted**.
+- The last 500 items are kept, plus every pinned one, in `%LOCALAPPDATA%\io.github.izanrubio.vitrina`.
+- Files are encrypted by Windows for your user account. Other accounts and anyone who copies the files can't read them; programs you run yourself still could.
 - Text is pasted without formatting. Copied files and texts over 1 MB are not recorded yet.
 - Windows does not let Vitrina type into apps running as administrator. The item is still copied, so press <kbd>Ctrl</kbd>+<kbd>V</kbd>.
 

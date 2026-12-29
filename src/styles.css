@@ -66,6 +66,60 @@ button:focus-visible {
   outline: 2px solid var(--accent);
 }
 
+header button {
+  display: grid;
+  padding: 6px;
+  border-radius: 9px;
+}
+
+header button:hover {
+  background: var(--tile);
+}
+
+header button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings {
+  padding: 20px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.setting > div {
+  display: grid;
+}
+
+.recorder {
+  display: flex;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.recorder[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  color: var(--accent);
+}
+
+.recorder kbd {
+  padding: 3px 9px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.settings p {
+  color: light-dark(#b3261e, #ffb4ab);
+}
+
 nav {
   display: flex;
   gap: 4px;

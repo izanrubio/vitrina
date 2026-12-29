@@ -17,6 +17,12 @@ const en = {
   removeKey: "Ctrl+Del",
   forApp: (app: string) => `For ${app}`,
   recent: "Recent",
+  settings: "Settings",
+  shortcut: "Shortcut to open Vitrina",
+  shortcutHint: "Click it and press the keys you want",
+  pressKeys: "Press the keys… (Esc cancels)",
+  shortcutFailed: "Windows or another app already uses those keys, so nothing changed",
+  shortcutTaken: "Another app is using this shortcut. Choose a different one",
   characters: "characters"
 };
 
@@ -39,6 +45,12 @@ const es: typeof en = {
   removeKey: "Ctrl+Supr",
   forApp: (app: string) => `Para ${app}`,
   recent: "Recientes",
+  settings: "Ajustes",
+  shortcut: "Atajo para abrir Vitrina",
+  shortcutHint: "Haz clic y pulsa las teclas que quieras",
+  pressKeys: "Pulsa las teclas… (Esc cancela)",
+  shortcutFailed: "Windows u otra app ya usa esas teclas, así que no ha cambiado nada",
+  shortcutTaken: "Otra app está usando este atajo. Elige uno distinto",
   characters: "caracteres"
 };
 

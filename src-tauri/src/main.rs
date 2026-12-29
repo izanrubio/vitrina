@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod clipboard;
+mod crypt;
+mod shortcut;
 mod store;
 mod target;
 
@@ -14,12 +16,13 @@ use std::{
 use store::{Habit, Item, Store};
 use target::{App, Target};
 use tauri::{
+    http::{HeaderValue, Response, StatusCode},
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent, Wry,
 };
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 struct Vitrina {
@@ -50,9 +53,14 @@ impl Vitrina {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn write(&self, id: &str) -> Result<(), String> {
+    fn write(&self, window: &WebviewWindow, id: &str) -> Result<(), String> {
         let item = self.store().get(id).cloned().ok_or("This item is gone")?;
-        clipboard::write(&item)
+        let window = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        if let Some(text) = item.text {
+            return clipboard::write_text(window, &text);
+        }
+        let png = self.store().image(id).map_err(|e| e.to_string())?;
+        clipboard::write_image(window, png)
     }
 }
 
@@ -63,13 +71,13 @@ fn list(state: State<Vitrina>) -> Vec<Item> {
 
 #[tauri::command(async)]
 fn copy(state: State<Vitrina>, window: WebviewWindow, id: &str) -> Result<(), String> {
-    state.write(id)?;
+    state.write(&window, id)?;
     window.hide().map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 fn paste(state: State<Vitrina>, window: WebviewWindow, id: &str, kind: &str) -> Result<(), String> {
-    state.write(id)?;
+    state.write(&window, id)?;
     // Focus moves first: Windows only lets the focused app hand it over.
     let target = state.target().clone();
     let pasted = clipboard::paste_into(target.window);
@@ -163,12 +171,13 @@ fn watch(app: AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+/// Returns the "Open" entry, which shows the current shortcut.
+fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
     const SPANISH: u16 = 0x0a;
     let spanish = unsafe { GetUserDefaultUILanguage() } & 0x3ff == SPANISH;
     let label = |en: &'static str, es: &'static str| if spanish { es } else { en };
 
-    let open = MenuItem::with_id(app, "open", label("Open", "Abrir"), true, Some("Alt+V"))?;
+    let open = MenuItem::with_id(app, "open", label("Open", "Abrir"), true, None::<&str>)?;
     let paused = label("Pause capture", "Pausar la captura");
     let pause = CheckMenuItem::with_id(app, "pause", paused, true, false, None::<&str>)?;
     let starts = app.autolaunch().is_enabled().unwrap_or(false);
@@ -232,7 +241,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    Ok(())
+    Ok(open)
 }
 
 fn main() {
@@ -249,19 +258,32 @@ fn main() {
                 })
                 .build(),
         )
+        // Serves the history's images to the interface, decrypted on the fly.
+        .register_asynchronous_uri_scheme_protocol("clip", |context, request, responder| {
+            let app = context.app_handle().clone();
+            std::thread::spawn(move || {
+                let id = request.uri().path().trim_start_matches('/');
+                let image = app.state::<Vitrina>().store().image(id);
+                let mut response = Response::new(image.as_deref().unwrap_or_default().to_vec());
+                if image.is_err() {
+                    *response.status_mut() = StatusCode::NOT_FOUND;
+                }
+                let headers = response.headers_mut();
+                headers.insert("Content-Type", HeaderValue::from_static("image/png"));
+                // The browser's cache on disk would not be encrypted.
+                headers.insert("Cache-Control", HeaderValue::from_static("no-store"));
+                responder.respond(response);
+            });
+        })
         .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
             app.manage(Vitrina {
-                store: Mutex::new(Store::open(app.path().app_local_data_dir()?)?),
+                store: Mutex::new(Store::open(dir.clone())?),
                 paused: AtomicBool::new(false),
                 target: Mutex::default(),
             });
-            build_tray(app.handle())?;
-            // Another app may own the shortcut; the tray icon still opens Vitrina.
-            let shortcut =
-                tauri_plugin_global_shortcut::Shortcut::new(Some(Modifiers::ALT), Code::KeyV);
-            if let Err(error) = app.global_shortcut().register(shortcut) {
-                eprintln!("Alt+V is taken: {error}");
-            }
+            let open = build_tray(app.handle())?;
+            shortcut::start(app.handle(), dir.join("shortcut.txt"), open);
             let handle = app.handle().clone();
             std::thread::spawn(move || watch(handle));
             Ok(())
@@ -269,10 +291,20 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(false) = event {
                 let _ = window.hide();
+                // In case it was left in the middle of choosing a shortcut.
+                shortcut::resume(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
-            list, copy, paste, toggle_pin, remove, hide
+            list,
+            copy,
+            paste,
+            toggle_pin,
+            remove,
+            hide,
+            shortcut::shortcut,
+            shortcut::suspend_shortcut,
+            shortcut::set_shortcut
         ])
         .run(tauri::generate_context!())
         .expect("Vitrina could not start");

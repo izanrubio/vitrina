@@ -4,7 +4,7 @@ import { filterItems, kindOf, type Item } from "../src/items";
 const item = (id: string, text: string | null, pinned = false): Item => ({
   id,
   text,
-  image: text === null ? { width: 1, height: 1, path: "" } : null,
+  image: text === null ? { width: 1, height: 1 } : null,
   pinned,
   at: 0,
   pasted_in: []

@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Code2, Copy, Image, Link2, Palette, Pin, PinOff, Search, Trash2, Type } from "lucide-react";
+import { Code2, Copy, Image, Link2, Palette, Pin, PinOff, Search, Settings2, Trash2, Type } from "lucide-react";
 import { ago, t } from "./i18n";
+import { Settings } from "./Settings";
 import { filterItems, KINDS, kindOf, type Filter, type Item, type Kind } from "./items";
 import { suggest, type Target } from "./suggest";
 
@@ -12,7 +13,7 @@ const ICONS = { text: Type, link: Link2, code: Code2, color: Palette, image: Ima
 function Thumb({ item, kind }: { item: Item; kind: Kind }) {
   const Icon = ICONS[kind];
   if (item.image)
-    return <img className="thumb" src={convertFileSrc(item.image.path)} alt="" loading="lazy" />;
+    return <img className="thumb" src={convertFileSrc(item.id, "clip")} alt="" loading="lazy" />;
   if (kind === "color") return <span className="thumb" style={{ background: item.text!.trim() }} />;
   return (
     <span className="thumb">
@@ -22,7 +23,7 @@ function Thumb({ item, kind }: { item: Item; kind: Kind }) {
 }
 
 function Preview({ item, kind }: { item: Item; kind: Kind }) {
-  if (item.image) return <img className="preview-image" src={convertFileSrc(item.image.path)} alt="" />;
+  if (item.image) return <img className="preview-image" src={convertFileSrc(item.id, "clip")} alt="" />;
   if (kind === "color")
     return (
       <div className="preview-color" style={{ background: item.text!.trim() }}>
@@ -37,6 +38,7 @@ export function App() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter | null>(null);
   const [selected, setSelected] = useState(0);
+  const [settings, setSettings] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -50,6 +52,7 @@ export function App() {
     const changed = listen("changed", refresh);
     const opened = listen<Target | null>("opened", (event) => {
       setTarget(event.payload);
+      setSettings(false);
       setQuery("");
       setFilter(null);
       setSelected(0);
@@ -73,6 +76,11 @@ export function App() {
     list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [index, results]);
 
+  // Leaving settings removes the focused control, and with it the keyboard.
+  useEffect(() => {
+    if (!settings) input.current?.focus();
+  }, [settings]);
+
   const run = (command: string, item?: Item) => {
     if (item) invoke(command, { id: item.id, kind: kindOf(item) }).then(refresh).catch(console.error);
   };
@@ -83,6 +91,10 @@ export function App() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (settings) {
+      if (e.key === "Escape") setSettings(false);
+      return;
+    }
     const quick = e.ctrlKey && /^[1-9]$/.test(e.key) ? results[Number(e.key) - 1] : undefined;
     if (e.key === "ArrowDown") setSelected(Math.min(index + 1, results.length - 1));
     else if (e.key === "ArrowUp") setSelected(Math.max(index - 1, 0));
@@ -110,9 +122,19 @@ export function App() {
           aria-label={t.search}
           onChange={(e) => {
             setQuery(e.target.value);
+            setSettings(false);
             setSelected(0);
           }}
         />
+        <button
+          title={t.settings}
+          aria-label={t.settings}
+          aria-pressed={settings}
+          tabIndex={-1}
+          onClick={() => setSettings(!settings)}
+        >
+          <Settings2 size={17} />
+        </button>
       </header>
 
       <nav>
@@ -120,8 +142,9 @@ export function App() {
           <button
             key={k ?? "all"}
             tabIndex={-1}
-            aria-pressed={filter === k}
+            aria-pressed={!settings && filter === k}
             onClick={() => {
+              setSettings(false);
               setFilter(k);
               setSelected(0);
               input.current?.focus();
@@ -132,7 +155,9 @@ export function App() {
         ))}
       </nav>
 
-      {current && currentKind ? (
+      {settings ? (
+        <Settings />
+      ) : current && currentKind ? (
         <div className="body">
           <div className="list" role="listbox" ref={list}>
             {results.map((item, i) => {
