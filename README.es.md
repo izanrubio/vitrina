@@ -43,15 +43,16 @@ Vitrina arranca con Windows y espera en la bandeja. Con clic derecho en su icono
 
 ## Compilarlo
 
-Necesitas [Bun](https://bun.sh), [Rust](https://rustup.rs) y las herramientas de C++ de Visual Studio.
+Necesitas [Rust](https://rustup.rs) y las herramientas de C++ de Visual Studio. La interfaz se dibuja con [Rune](https://github.com/anomalyco/rune).
 
 ```sh
-bun install
-bun run tauri dev     # ejecutarlo
-bun run tauri build   # crear el instalador
+cargo test
+VITRINA_TEST=1 cargo run         # una copia con su propio historial, junto a la de verdad
+cargo run --features demo -- --demo   # datos de ejemplo
+cargo build --release && makensis -DVERSION=0.5.0 installer.nsi   # el instalador, con NSIS
 ```
 
-`bun run dev` abre la interfaz en el navegador con datos de ejemplo. Tests: `bun run test`, y `cargo test` dentro de `src-tauri`.
+La primera compilación tarda varios minutos.
 
 ## Licencia
 

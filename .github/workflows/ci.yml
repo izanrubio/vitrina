@@ -10,14 +10,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run build
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: src-tauri
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features demo -- -D warnings
       - run: cargo test --locked
-        working-directory: src-tauri

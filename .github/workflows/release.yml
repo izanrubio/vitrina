@@ -8,14 +8,15 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v0
+      - run: rustup toolchain install
+      - run: cargo build --release --locked
+      - run: choco install nsis -y --no-progress
+      - run: '"/c/Program Files (x86)/NSIS/makensis.exe" -DVERSION=${GITHUB_REF_NAME#v} installer.nsi'
+      - run: gh release create "$GITHUB_REF_NAME" --draft --title "Vitrina $GITHUB_REF_NAME" target/*-setup.exe
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Vitrina ${{ github.ref_name }}
-          releaseDraft: true
+          GH_TOKEN: ${{ github.token }}

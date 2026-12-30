@@ -43,15 +43,16 @@ Vitrina starts with Windows and waits in the tray. Right-click its icon to chang
 
 ## Build from source
 
-You need [Bun](https://bun.sh), [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+You need [Rust](https://rustup.rs) and the Visual Studio C++ build tools. The interface is drawn with [Rune](https://github.com/anomalyco/rune).
 
 ```sh
-bun install
-bun run tauri dev     # run it
-bun run tauri build   # build the installer
+cargo test
+VITRINA_TEST=1 cargo run         # a copy with its own history, next to the real one
+cargo run --features demo -- --demo   # sample data
+cargo build --release && makensis -DVERSION=0.5.0 installer.nsi   # the installer, with NSIS
 ```
 
-`bun run dev` opens the interface in a browser with sample data. Tests: `bun run test`, and `cargo test` in `src-tauri`.
+The first build takes several minutes.
 
 ## License
 
