@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod clipboard;
 mod crypt;
 mod settings;
@@ -22,7 +23,6 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent, Wry,
 };
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 struct Vitrina {
@@ -249,25 +249,6 @@ impl TrayMenu {
     }
 }
 
-#[tauri::command]
-fn autostart(app: AppHandle) -> bool {
-    app.autolaunch().is_enabled().unwrap_or(false)
-}
-
-#[tauri::command]
-fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
-    let launcher = app.autolaunch();
-    let result = if on {
-        launcher.enable()
-    } else {
-        launcher.disable()
-    };
-    // The tray shows what is true, whether or not that worked.
-    let real = launcher.is_enabled().unwrap_or(false);
-    let _ = app.state::<TrayMenu>().autostart.set_checked(real);
-    result.map_err(|e| e.to_string())
-}
-
 /// The texts come later, with the language, from `TrayMenu::translate`.
 fn build_tray(app: &AppHandle) -> tauri::Result<TrayMenu> {
     let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
@@ -275,7 +256,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<TrayMenu> {
     let entries = TrayMenu {
         open: item("open")?,
         pause: check("pause", false)?,
-        autostart: check("autostart", autostart(app.clone()))?,
+        autostart: check("autostart", autostart::autostart(app.clone()))?,
         clear: item("clear")?,
         quit: item("quit")?,
     };
@@ -305,8 +286,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<TrayMenu> {
                 app.state::<Vitrina>().paused.store(checked, Relaxed);
             }
             "autostart" => {
-                let on = !autostart(app.clone());
-                if let Err(error) = set_autostart(app.clone(), on) {
+                let on = !autostart::autostart(app.clone());
+                if let Err(error) = autostart::set_autostart(app.clone(), on) {
                     eprintln!("Could not change autostart: {error}");
                 }
             }
@@ -374,6 +355,9 @@ fn main() {
                 paused: AtomicBool::new(false),
                 target: Mutex::default(),
             });
+            if let Err(error) = autostart::start(app.handle()) {
+                eprintln!("Could not start with Windows: {error}");
+            }
             let tray = build_tray(app.handle())?;
             let open = tray.open.clone();
             app.manage(tray);
@@ -398,8 +382,8 @@ fn main() {
             toggle_pin,
             remove,
             hide,
-            autostart,
-            set_autostart,
+            autostart::autostart,
+            autostart::set_autostart,
             target::open_apps,
             settings::settings,
             settings::save_settings,

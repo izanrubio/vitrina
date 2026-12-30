@@ -32,7 +32,7 @@ Press <kbd>Alt</kbd>+<kbd>V</kbd>, find what you copied, press <kbd>Enter</kbd>:
 | <kbd>Ctrl</kbd>+<kbd>Del</kbd> | Delete |
 | <kbd>Esc</kbd> | Close |
 
-Right-click the tray icon to pause capture, start with Windows or clear the history.
+Vitrina starts with Windows and waits in the tray. Right-click its icon to change that, pause capture or clear the history.
 
 ## Good to know
 

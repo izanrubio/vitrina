@@ -32,7 +32,7 @@ Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kb
 | <kbd>Ctrl</kbd>+<kbd>Supr</kbd> | Eliminar |
 | <kbd>Esc</kbd> | Cerrar |
 
-Con clic derecho en el icono de la bandeja puedes pausar la captura, iniciar Vitrina con Windows o vaciar el historial.
+Vitrina arranca con Windows y espera en la bandeja. Con clic derecho en su icono puedes cambiar eso, pausar la captura o vaciar el historial.
 
 ## Conviene saber
 
