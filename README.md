@@ -7,7 +7,7 @@
 
 Press <kbd>Alt</kbd>+<kbd>V</kbd>, find what you copied, press <kbd>Enter</kbd>: it is pasted where you were typing.
 
-![Vitrina](docs/screenshot.jpg)
+![Vitrina suggesting code in an editor and links in a browser, searching, and changing its look](docs/demo.gif)
 
 ## Features
 

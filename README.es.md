@@ -7,7 +7,7 @@
 
 Pulsa <kbd>Alt</kbd>+<kbd>V</kbd>, busca lo que copiaste y dale a <kbd>Intro</kbd>: se pega donde estabas escribiendo.
 
-![Vitrina](docs/screenshot.jpg)
+![Vitrina sugiere código en el editor y enlaces en el navegador, busca y cambia de aspecto](docs/demo.es.gif)
 
 ## Qué hace
 
